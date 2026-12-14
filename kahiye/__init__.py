@@ -1,0 +1,1 @@
+"""Kahiye banking prototype."""
