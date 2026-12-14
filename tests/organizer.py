@@ -37,6 +37,11 @@ def check():
         assert "6.35%" in regular["speech"][0]
         assert b.send("lounge access")["citations"]
         assert b.send("personal loan processing fee")["citations"]
+        assert "₹199" in b.send("Altura annual fee")["speech"][0]
+        assert "₹499" in b.send("Altura plus annual fee")["speech"][0]
+        assert b.send("Altura and Zenith annual fees")["route"] == "clarify"
+        for topic in ["health insurance", "जीवन बीमा", "3-in-1 account", "mutual fund"]:
+            assert b.send(topic)["citations"]
         b.verify()
         assert b.send("my balance")["route"] == "clarify"
         data = b.send("balance " + accounts[0].suffix)

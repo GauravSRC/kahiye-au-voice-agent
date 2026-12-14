@@ -123,12 +123,47 @@ def rate(c, t, rows):
     return clarify(c, "knowledge")
 
 
+def annual_fee(c, t, rows):
+    # A plus variant and its base card are separate products in the fee table.
+    names = re.findall(r"\b(?:altura|zenith|vetta)(?:\+| plus)?", t)
+    if len(names) != 1:
+        return clarify(
+            c,
+            "knowledge",
+            say(c, "Which card and variant?", "कौन सा कार्ड और वेरिएंट?", "Kaunsa card aur variant?"),
+        )
+    key = names[0].replace(" plus", "+") + " card"
+    candidates = []
+    for row in rows:
+        charge = row.facts.get("charge")
+        if not charge or charge["category"] != "credit" or charge["product"].lower() != key:
+            continue
+        fee = re.fullmatch(r"\(Annual Fee\) – (\d{1,3}(?:,\d{3})*)", charge["conditions"][0])
+        if fee and not any(charge["conditions"][1:]) and row.facts["effective"] == "2026-04-23":
+            candidates.append((row.source, charge["product"], fee[1]))
+    if len(candidates) != 1:
+        return clarify(c, "knowledge")
+    source, product, amount = candidates[0]
+    label = say(c, "listed annual fee", "दर्ज वार्षिक शुल्क", "listed annual fee")
+    return answer(
+        c, "knowledge", f"23 Apr 2026 · {product} · {label} ₹{amount}.", citations=[source]
+    )
+
+
 def lookup(db, c, t, metrics):
     if has(t, "premature|early closure"):
         return clarify(c, "knowledge")
     if has(t, "my .*lounge|visits .*left|this quarter|इस quarter"):
         return clarify(c, "knowledge")
-    if has(t, "zero|minimum|cannot maintain|बिना|शून्य|maintain नहीं|बैलेंस नहीं|bsbda"):
+    if has(t, "annual fee|वार्षिक शुल्क"):
+        return annual_fee(c, t, ranked(c, t + " credit cards annual fee", metrics))
+    if has(t, "health insurance|स्वास्थ्य बीमा"):
+        key, words = "health", "AU health insurance hospitalization"
+    elif has(t, "life insurance|जीवन बीमा"):
+        key, words = "life", "AU life insurance families"
+    elif has(t, r"3[ -]?in[ -]?1|three in one"):
+        key, words = "three", "AU 3-in-1 Account Demat trading"
+    elif has(t, "zero|minimum|cannot maintain|बिना|शून्य|maintain नहीं|बैलेंस नहीं|bsbda"):
         key, words = "basic", "BSBDA no minimum balance eligibility"
     elif has(t, "lounge|लाउंज|airport"):
         key, words = "travel", "royale complimentary lounge access eligibility"
@@ -235,6 +270,33 @@ def lookup(db, c, t, metrics):
                 "AU distributes mutual funds through asset management companies.",
                 "AU म्यूचुअल फंड का वितरक है।",
                 "AU mutual funds ka distributor hai.",
+            ),
+        ),
+        "health": (
+            "AU Health Insurance",
+            ["hospitalization expenses", "critical illnesses"],
+            (
+                "AU lists hospitalization and critical illness options. Coverage depends on the selected policy.",
+                "AU में अस्पताल और गंभीर बीमारी की योजनाएँ हैं। कवरेज पॉलिसी पर निर्भर है।",
+                "AU mein hospitalization aur critical illness plans hain. Cover policy par depend karta hai.",
+            ),
+        ),
+        "life": (
+            "AU Life Insurance",
+            ["protect their families", "save for future goals"],
+            (
+                "AU lists life insurance options for family protection and savings goals. Check individual policy terms.",
+                "AU में परिवार की सुरक्षा और बचत के लिए जीवन बीमा विकल्प हैं। पॉलिसी की शर्तें जाँचें।",
+                "AU life insurance mein family protection aur savings options hain. Policy terms check karein.",
+            ),
+        ),
+        "three": (
+            "AU 3-in-1 Account",
+            ["Account combines", "Savings Account", "Demat Account", "Trading Account"],
+            (
+                "AU 3-in-1 combines savings, demat and trading accounts.",
+                "AU 3-in-1 में बचत, डीमैट और ट्रेडिंग खाते शामिल हैं।",
+                "AU 3-in-1 mein savings, demat aur trading accounts hain.",
             ),
         ),
         "flex": (

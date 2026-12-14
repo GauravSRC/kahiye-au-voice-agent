@@ -157,6 +157,10 @@ def classify(t, context, metrics):
         return "verify"
     if has(t, "wait|रुक"):
         return "cancel"
+    if has(t, r"3[ -]?in[ -]?1|three in one|स्वास्थ्य बीमा|जीवन बीमा"):
+        return "knowledge"
+    if has(t, "annual fee|वार्षिक शुल्क") and not has(t, r"\b(my|charged|deducted)\b|मेरे|मेरी|क्यों"):
+        return "knowledge"
     if has(t, "retained|atm.*फँस|dispense|merchant.*failed|याद नहीं.*किए|कटे.*याद नहीं"):
         return "help"
     if has(t, "my (?:home|personal) loan|home loan and|emi|ईएमआई|loan बंद|loan को बंद") and not has(
