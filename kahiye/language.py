@@ -165,7 +165,11 @@ def classify(t, context, metrics):
         return "loan"
     if has(t, "पहली बार|maintain नहीं कर सकता|salary.*suitable|salary.*सही"):
         return "knowledge"
-    if has(t, "fd.*mature|fd.*कितने पैसे मिलेंगे"):
+    if has(t, "domestic|घरेलू|senior|वरिष्ठ|regular|सामान्य") and has(
+        t, "fd|fixed deposit|एफडी|term deposit"
+    ):
+        return "knowledge"
+    if has(t, r"fd.*\bmature\b|fd.*कितने पैसे मिलेंगे"):
         return "fd"
     if has(t, "कुल.*पैस|accounts.*fds"):
         return "summary"

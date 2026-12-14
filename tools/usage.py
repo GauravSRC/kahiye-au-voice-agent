@@ -8,7 +8,7 @@ from pathlib import Path
 
 from sqlalchemy import select
 
-from kahiye.db import Audit, Call, sessions
+from kahiye.db import Audit, sessions
 from tests.benchmark import stats
 
 
@@ -18,7 +18,10 @@ def summarize(card):
     timings = {}
     errors = 0
     with sessions()() as db:
-        query = select(Audit).join(Call, Call.id == Audit.call).where(Call.voice)
+        live_calls = select(Audit.call).where(
+            Audit.kind == "opened", Audit.data["voice"].as_boolean()
+        )
+        query = select(Audit).where(Audit.call.in_(live_calls))
         for event in db.scalars(query):
             channel = event.data.get("channel")
             m = event.data.get("metrics", {})
