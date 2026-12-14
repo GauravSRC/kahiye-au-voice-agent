@@ -1,5 +1,5 @@
 import re
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 from sqlalchemy import select
@@ -92,7 +92,7 @@ def summary(db, c, t):
     if has(t, "inactive|forgotten|inactive|निष्क्रिय|भूल"):
         return clarify(c, "summary")
     if has(t, "next seven|अगले सात|7 days"):
-        today = (datetime.now(__import__("datetime").UTC) + timedelta(hours=5, minutes=30)).date()
+        today = (datetime.now(UTC) + timedelta(hours=5, minutes=30)).date()
         lines = [
             p.kind + " " + d
             for p in products
@@ -212,7 +212,10 @@ def read(db, c, t, intent):
             )
         )
     elif kind == "fd":
-        if has(t, "renew|receive|payout|break|close|मिलेंगे|तोड़|मिलेगा|renew|कितने पैसे"):
+        if has(
+            t,
+            "renew|receive|payout|break|close|मिलेंगे|तोड़|मिलेगा|renew|कितने पैसे|multiple|more than one|एक से ज्यादा|अलग-अलग",
+        ):
             return clarify(c, intent)
         msg = (
             say(c, "Recorded FD value", "दर्ज एफडी राशि", "FD value hai")
@@ -221,6 +224,16 @@ def read(db, c, t, intent):
             + f" {d['maturity'] or 'unavailable'}."
         )
     elif kind == "loan":
+        if has(t, "fail|बाउंस|बढ़|कट गई|कल |paid yesterday|late fee|bounce charge"):
+            return clarify(c, intent)
+        if has(t, "next emi|अगली emi|emi due date") and not has(t, "failed|late charge"):
+            note = say(c, "Scheduled EMI", "निर्धारित ईएमआई", "Scheduled EMI hai")
+            return answer(
+                c,
+                intent,
+                f"{note} {rupees(d['emi'])} · {d['due'] or 'date unavailable'}.",
+                citations=[p.source],
+            )
         if has(
             t,
             "yesterday|deducted|succe|debit|failed|bounce|late|why|early|close|foreclos|increas|कल |कट गई|बढ़|फेल|अलग|both|payment",
@@ -243,7 +256,7 @@ def read(db, c, t, intent):
         d = {**d, **(state.data if state else {})}
         if has(
             t,
-            "annual|lounge|payment yesterday|previous|available credit|limit .*left|fully paid|minimum|why|क्यों|बाकी है|declined twice",
+            "annual|lounge|payment yesterday|previous|available credit|limit .*left|fully paid|minimum|why|क्यों|बाकी है|declined twice|दो बार|पिछला|कल .*payment|payment किया",
         ):
             return clarify(c, intent)
         status = d.get(

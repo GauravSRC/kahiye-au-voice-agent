@@ -71,11 +71,20 @@ def respond(db, c, t, metrics):
         corrected = prefix[-1].strip(" ,—")
         if card_type(corrected) and "block" in prefix[0]:
             t = "block " + corrected
-        elif re.search(r"^\d{4}", corrected) and "balance" in prefix[0]:
+        elif re.search(r"\d{4}", corrected) and "balance" in prefix[0]:
             t = "balance " + corrected
+        elif "credit card" in prefix[0] and has(corrected, "due|payment"):
+            t = "credit card " + corrected
         else:
             t = corrected
-    if c.context.get("ask") and not has(t, "wait|cancel|help|agent|human|रुक"):
+    if (
+        previous == "knowledge"
+        and c.context.get("ask")
+        and has(t, "domestic|घरेलू|below|under .*crore|regular|senior|वरिष्ठ|सामान्य")
+        and not has(t, "block|card|कार्ड|balance|loan|help|agent")
+    ):
+        t = c.context["ask"] + " " + t
+    elif c.context.get("ask") and not has(t, "wait|cancel|help|agent|human|रुक"):
         if re.fullmatch(
             r"(?:the |only |मेरे )?(?:debit|credit|डेबिट|क्रेडिट|temporary|permanent|अस्थायी|स्थायी|salary|regular|senior|\d{4})(?: card| one| वाला| only)?[.!। ]*",
             t,

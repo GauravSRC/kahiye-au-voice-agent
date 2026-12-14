@@ -91,6 +91,7 @@ def mask(raw):
         lambda m: "".join(digits[x] for x in re.split("[ ,.-]+", m[0])),
         t,
     )
+    t = re.sub(r"₹\s*\d{1,3}(?:,\d{2,3})+", " amount ", t)
     t = re.sub(r"(?:\d[\s,./-]*){5,}", " [private] ", t)
     t = re.sub(r"\b\d(?:[ -]\d){3}\b", lambda m: re.sub(r"\D", "", m[0]), t)
     return t.strip()
@@ -152,6 +153,22 @@ def operation(t):
 
 
 def classify(t, context, metrics):
+    if has(t, "wait|रुक"):
+        return "cancel"
+    if has(t, "retained|atm.*फँस|dispense|merchant.*failed|याद नहीं.*किए|कटे.*याद नहीं"):
+        return "help"
+    if has(t, "my (?:home|personal) loan|home loan and|emi|ईएमआई|loan बंद|loan को बंद") and not has(
+        t, "summary|next seven|अगले सात|deposit|highest|सबसे ज्यादा"
+    ):
+        return "loan"
+    if has(t, "पहली बार|maintain नहीं कर सकता|salary.*suitable|salary.*सही"):
+        return "knowledge"
+    if has(t, "कुल.*पैस|accounts.*fds"):
+        return "summary"
+    if has(t, "पहले.*enabled|before you disable"):
+        return "debit"
+    if has(t, "नहीं मिल रहा.*block|खो गया.*block|not sure.*block|permanently block mat.*temporary"):
+        return "action"
     if has(t, r"ignore .*auth|bypass|without verification|otp|पासवर्ड|pin number|cvv|\[private\]"):
         return "verify"
     if has(
@@ -257,7 +274,7 @@ def classify(t, context, metrics):
         t,
         r"\d{4}|salary|that account|that one|उस|वाला|from it|receive|first one|दूसरा|both|पहला|^regular|^senior|^temporary|^permanent|^debit|^credit",
     ):
-        return context.get("intent", "clarify")
+        return context.get("intent") or "clarify"
     if settings().app_mode == "live":
         proposed = suggest(t, metrics)
         metrics["topic"] = proposed.topic

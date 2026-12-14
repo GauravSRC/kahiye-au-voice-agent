@@ -51,6 +51,8 @@ def video_token(c, identity):
 
 
 async def close_room(room):
+    if cfg.app_mode != "live":
+        return True
     try:
         async with (
             asyncio.timeout(5),
@@ -77,6 +79,15 @@ def finish(db, c):
 
 def clean():
     with sessions().begin() as db:
+        for c in db.scalars(
+            select(Call)
+            .join(Action, Call.pending == Action.id)
+            .where(Action.expires <= now())
+            .with_for_update(skip_locked=True)
+        ):
+            discard(db, c, "timeout")
+            c.version += 1
+            c.last = {}
         for c in db.scalars(
             select(Call)
             .where(Call.phase != "ended", Call.expires <= now())

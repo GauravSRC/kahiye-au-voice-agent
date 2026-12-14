@@ -124,6 +124,8 @@ def rate(c, t, rows):
 
 
 def lookup(db, c, t, metrics):
+    if has(t, "premature|early closure"):
+        return clarify(c, "knowledge")
     if has(t, "my .*lounge|visits .*left|this quarter|इस quarter"):
         return clarify(c, "knowledge")
     if has(t, "zero|minimum|cannot maintain|बिना|शून्य|maintain नहीं|बैलेंस नहीं|bsbda"):

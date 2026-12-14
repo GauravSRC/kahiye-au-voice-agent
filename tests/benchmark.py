@@ -186,7 +186,9 @@ def measure(real):
 
     info = dict(
         date=datetime.now(UTC).isoformat(),
-        revision=subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip(),
+        revision=subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+        if Path(".git").exists()
+        else "archive",
         mode="official text routing" if real else "fixture API",
         dataset=source["dataset"],
         hashes=source["hashes"],
