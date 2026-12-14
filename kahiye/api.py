@@ -1,0 +1,566 @@
+import asyncio
+import hmac
+import json
+import time
+from collections import defaultdict, deque
+from contextlib import asynccontextmanager
+from datetime import timedelta
+from uuid import UUID
+
+from fastapi import Depends, FastAPI, Header, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from livekit import api as lk
+from pydantic import Field, SecretStr
+from sqlalchemy import delete, func, select, text
+from sqlalchemy.exc import SQLAlchemyError
+
+from .auth import active, challenge, fingerprint, operator, principal, token, verify
+from .contracts import Event, Input, Language, Reply
+from .db import Action, Audit, Call, Config, Overlay, audit, now, sessions, settings, uid
+from .dialogue import dialogue, handoff
+from .language import mask
+from .policy import discard, guard, pending, present, require_identity, view
+
+cfg = settings()
+
+
+def video_token(c, identity):
+    grant = lk.VideoGrants(
+        room_join=True,
+        room=c.room,
+        can_publish_sources=["microphone"],
+        can_publish_data=False,
+        can_update_own_metadata=False,
+    )
+    access = (
+        lk.AccessToken(cfg.livekit_api_key, cfg.livekit_api_secret.get_secret_value())
+        .with_identity(identity)
+        .with_grants(grant)
+        .with_ttl(timedelta(seconds=60))
+    )
+    if identity == "caller":
+        metadata = json.dumps(dict(room=c.room, interaction=c.id))
+        access.with_room_config(
+            lk.RoomConfiguration(
+                agents=[lk.RoomAgentDispatch(agent_name=cfg.agent_name, metadata=metadata)]
+            )
+        )
+    return dict(url=cfg.livekit_url, token=access.to_jwt())
+
+
+async def close_room(room):
+    try:
+        async with (
+            asyncio.timeout(5),
+            lk.LiveKitAPI(
+                cfg.livekit_url, cfg.livekit_api_key, cfg.livekit_api_secret.get_secret_value()
+            ) as client,
+        ):
+            await client.room.delete_room(lk.DeleteRoomRequest(room=room))
+        return True
+    except Exception:
+        return False
+
+
+def finish(db, c):
+    discard(db, c, "ended")
+    c.phase = "ended"
+    c.version += 1
+    c.challenge = {}
+    c.verified_until = None
+    c.last = {}
+    c.context = {"close": c.voice}
+    audit(db, c, "ended")
+
+
+def clean():
+    with sessions().begin() as db:
+        for c in db.scalars(
+            select(Call)
+            .where(Call.phase != "ended", Call.expires <= now())
+            .with_for_update(skip_locked=True)
+        ):
+            finish(db, c)
+        db.execute(
+            delete(Overlay).where(
+                Overlay.workspace.in_(select(Call.workspace).where(Call.expires <= now()))
+            )
+        )
+        return [
+            c.room
+            for c in db.scalars(select(Call).filter_by(phase="ended", voice=True))
+            if c.context.get("close")
+        ]
+
+
+async def sweep():
+    while True:
+        try:
+            for room in await asyncio.to_thread(clean):
+                if await close_room(room):
+                    with sessions().begin() as db:
+                        c = db.scalar(select(Call).filter_by(room=room))
+                        c.context = {}
+        except SQLAlchemyError:
+            pass
+        await asyncio.sleep(10)
+
+
+@asynccontextmanager
+async def lifespan(app):
+    task = asyncio.create_task(sweep())
+    yield
+    task.cancel()
+    await asyncio.gather(task, return_exceptions=True)
+
+
+app = FastAPI(title="Kahiye", lifespan=lifespan, docs_url=None, redoc_url=None)
+windows = defaultdict(deque)
+
+
+@app.middleware("http")
+async def limits(request: Request, call_next):
+    if (
+        not request.headers.get("content-length", "0").isdigit()
+        or int(request.headers.get("content-length", 0)) > 8192
+        or "transfer-encoding" in request.headers
+    ):
+        return JSONResponse({"detail": "Request too large"}, 413)
+    path = request.url.path
+    key = (
+        request.client.host if request.client else "local",
+        path if path in ["/calls", "/login"] else "api",
+    )
+    current = time.monotonic()
+    queue = windows[key]
+    while queue and current - queue[0] > 60:
+        queue.popleft()
+    if len(queue) >= ({"/calls": 30, "/login": 10}.get(path, 600)):
+        return JSONResponse({"detail": "Too many requests. Wait a minute."}, 429)
+    queue.append(current)
+    response = await call_next(request)
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=cfg.allowed_origins.split(","),
+    allow_methods=["POST", "GET"],
+    allow_headers=["Content-Type", "Authorization"],
+)
+
+
+@app.exception_handler(RequestValidationError)
+async def invalid(request, exc):
+    return JSONResponse({"detail": "Check input and try again."}, 422)
+
+
+@app.exception_handler(SQLAlchemyError)
+async def storage(request, exc):
+    return JSONResponse(
+        {"detail": "Outcome unknown. Check the original reference before any retry."}, 503
+    )
+
+
+class NewCall(Input):
+    language: Language = "en"
+    voice: bool = False
+
+
+class Profile(Input):
+    alias: str = Field(pattern=r"^Demo \d{3}$")
+
+
+class Code(Input):
+    code: SecretStr = Field(min_length=6, max_length=6)
+
+
+class Login(Input):
+    secret: SecretStr
+
+
+class Enrollment(Input):
+    room: UUID
+    interaction: UUID
+
+
+class Heartbeat(Input):
+    name: str
+    path: str
+    model: str
+    tts: str
+    speaker: str
+
+
+def internal(authorization: str = Header(default="")):
+    guard(
+        hmac.compare_digest(
+            authorization, "Bearer " + cfg.internal_agent_secret.get_secret_value()
+        ),
+        "Worker only",
+        403,
+    )
+
+
+@app.get("/health")
+def health():
+    return {"ok": True}
+
+
+def readiness(db):
+    active_data = db.get(Config, "active")
+    worker = db.get(Config, "worker")
+    registered = bool(
+        worker and time.time() - worker.data["at"] < 30 and worker.data["name"] == cfg.agent_name
+    )
+    ready = bool(active_data and active_data.data["mode"] == cfg.app_mode)
+    model = bool(cfg.openai_api_key.get_secret_value())
+    return dict(
+        mode=cfg.app_mode,
+        database=True,
+        imported=ready,
+        official=bool(active_data and active_data.data["official"]),
+        profiles=active_data.data["customers"] if ready else 0,
+        media=cfg.media_ready,
+        model=model,
+        worker=worker.data if registered else None,
+        live=bool(cfg.app_mode == "live" and model and registered and cfg.media_ready and ready),
+    )
+
+
+@app.get("/ready")
+def ready():
+    with sessions()() as db:
+        return readiness(db)
+
+
+@app.post("/worker", dependencies=[Depends(internal)])
+def heartbeat(body: Heartbeat):
+    with sessions().begin() as db:
+        db.merge(Config(key="worker", data=dict(at=time.time(), **body.model_dump())))
+    return {"ok": True}
+
+
+@app.post("/assign", dependencies=[Depends(internal)])
+def assign(body: Enrollment):
+    with sessions()() as db:
+        c = db.get(Call, str(body.interaction))
+        guard(
+            c and c.voice and c.room == str(body.room) and c.phase == "bot" and c.expires > now(),
+            "Call not assigned",
+            403,
+        )
+        return {"token": token("worker", c.id, c.expires)}
+
+
+@app.post("/calls")
+def create(body: NewCall):
+    with sessions().begin() as db:
+        status = readiness(db)
+        guard(status["imported"], "Import resources for this mode first.", 503)
+        if body.voice:
+            guard(
+                status["live"],
+                "Live voice requires LiveKit, OpenAI and a registered Sarvam worker. Use text mode.",
+                503,
+            )
+            db.execute(text("select pg_advisory_xact_lock(3545)"))
+            count = db.scalar(
+                select(func.count())
+                .select_from(Call)
+                .where(Call.voice, Call.phase != "ended", Call.expires > now())
+            )
+            guard(count < 3, "Voice capacity reached. Try text.", 429)
+        data = db.get(Config, "active").data
+        c = Call(
+            language=body.language,
+            voice=body.voice,
+            expires=now() + timedelta(minutes=10 if body.voice else 20),
+            dataset=data["dataset"],
+            context={"documents": data["documents"]},
+        )
+        db.add(c)
+        db.flush()
+        audit(db, c, "opened", voice=c.voice, language=c.language)
+        return dict(
+            interaction=c.id,
+            token=token("caller", c.id, c.expires),
+            media=video_token(c, "caller") if c.voice else None,
+        )
+
+
+def caller(db, user):
+    guard(user["role"] == "caller", "Caller only", 403)
+    return active(db, user)
+
+
+@app.post("/challenge")
+def inbox(body: Profile, user=Depends(principal)):
+    with sessions().begin() as db:
+        return challenge(db, caller(db, user), body.alias)
+
+
+@app.post("/help")
+def help_request(user=Depends(principal)):
+    with sessions().begin() as db:
+        c = caller(db, user)
+        guard(c.phase == "bot")
+        c.version += 1
+        reply = handoff(db, c, "Human help requested")
+        c.last = reply.model_dump(mode="json")
+        audit(db, c, "queued", department=c.context["department"])
+        return reply
+
+
+@app.post("/verify")
+def check(body: Code, user=Depends(principal)):
+    with sessions().begin() as db:
+        return verify(db, caller(db, user), body.code.get_secret_value())
+
+
+def snapshot(db, c):
+    a = pending(db, c)
+    proposal = view(a) if a and c.verified and a.expires > now() else None
+    return dict(
+        version=c.version,
+        language=c.language,
+        phase=c.phase,
+        verified=c.verified,
+        proposal=proposal,
+        result=c.receipt if c.verified else None,
+        last=c.last
+        if c.verified
+        or c.last.get("intent") in ("knowledge", "help", "greeting", "verify")
+        or c.last.get("route") == "verify"
+        else {},
+        error=c.context.get("error"),
+        generation=c.generation,
+    )
+
+
+@app.get("/state")
+def state(user=Depends(principal)):
+    with sessions()() as db:
+        return snapshot(db, active(db, user, False))
+
+
+@app.get("/results/{reference}")
+def result(reference: UUID, user=Depends(principal)):
+    with sessions()() as db:
+        c = active(db, user, False)
+        require_identity(c)
+        a = db.get(Action, str(reference))
+        guard(
+            a and a.call == c.id and a.workspace == c.workspace and a.owner == c.identity,
+            "Unknown reference",
+            404,
+        )
+        return {
+            "state": "expired" if a.state == "awaiting" and now() >= a.expires else a.state,
+            "result": a.result,
+        }
+
+
+def process(db, c, e, worker):
+    guard(str(e.interaction) == c.id, "Wrong interaction", 403)
+    guard(
+        (
+            worker
+            and c.voice
+            and e.kind in ("start", "interrupt", "turn", "played", "metrics", "error")
+        )
+        or (
+            not worker
+            and (
+                e.kind in ("end", "confirm", "cancel", "metrics")
+                or e.kind in ("turn", "present")
+                and not c.voice
+            )
+        ),
+        "Wrong channel",
+        403,
+    )
+    old = db.scalar(select(Audit).filter_by(call=c.id, event=str(e.event)))
+    if old:
+        guard(old.data.get("fingerprint") == fingerprint(e), "Reused event")
+        if old.data.get("receipt") and c.verified:
+            a = db.get(Action, old.data["receipt"])
+            guard(a.owner == c.identity and a.workspace == c.workspace, "Wrong owner", 403)
+            return Reply.model_validate(old.data["reply"])
+        guard(False, "Duplicate event")
+    guard(
+        c.phase == "bot"
+        or e.kind == "end"
+        or c.phase == "queued"
+        and e.kind in ("metrics", "error")
+    )
+    guard(e.version == c.version or e.kind == "end")
+    started = time.perf_counter()
+    metrics = dict(e.metrics)
+    guard(all(0 <= v <= 1e7 for v in metrics.values()), "Invalid metric")
+    reply = Reply(intent="clarify", route="listening", language=c.language, version=c.version)
+    if e.kind == "end":
+        finish(db, c)
+        reply.route = "closed"
+        reply.version = c.version
+    elif e.kind in ("start", "interrupt"):
+        guard(str(e.generation) != c.generation)
+        guard(
+            not db.scalar(
+                select(Audit.sequence)
+                .where(
+                    Audit.call == c.id,
+                    Audit.kind.in_(["start", "interrupt"]),
+                    Audit.data["generation"].astext == str(e.generation),
+                )
+                .limit(1)
+            )
+        )
+        if c.pending and (e.kind == "interrupt" or not pending(db, c).checkpoint):
+            discard(db, c, "interrupted")
+            c.version += 1
+            c.last = {}
+        c.generation = str(e.generation)
+        c.context = {**c.context, "listening": True}
+        reply.version = c.version
+        if c.pending:
+            reply.proposal = view(pending(db, c))
+    elif e.kind in ("metrics", "error"):
+        guard(str(e.generation) == c.generation)
+        if e.kind == "error":
+            discard(db, c, "media unavailable")
+            c.context = {
+                **c.context,
+                "error": "Voice disconnected. End this call and retry or use text.",
+            }
+    elif e.kind in ("present", "played"):
+        reply = present(db, c, e, worker)
+    else:
+        if worker:
+            guard(str(e.generation) == c.generation and c.context.get("listening"))
+            c.context = {**c.context, "listening": False}
+        t = mask(e.transcript)
+        guard(bool(t) if e.kind == "turn" else not t, "Invalid final event")
+        reply = dialogue(db, c, e, t, metrics)
+        c.last = reply.model_dump(mode="json")
+    metrics["backend_ms"] = round((time.perf_counter() - started) * 1000, 2)
+    audit(
+        db,
+        c,
+        e.kind,
+        event=str(e.event),
+        generation=str(e.generation),
+        channel="worker" if worker else "browser",
+        intent=reply.intent,
+        route=reply.route,
+        citations=reply.citations,
+        language=c.language,
+        proposal=str(e.proposal or ""),
+        metrics=metrics,
+        speech_id=e.speech_id,
+        fingerprint=fingerprint(e),
+        receipt=str(reply.result.reference) if reply.route == "receipt" else None,
+        reply=reply.model_dump(mode="json") if reply.route == "receipt" else None,
+    )
+    return reply
+
+
+@app.post("/events", response_model=Reply)
+def events(e: Event, user=Depends(principal)):
+    with sessions().begin() as db:
+        c = active(db, user)
+        try:
+            response = process(db, c, e, user["role"] == "worker")
+        except HTTPException as exc:
+            with sessions().begin() as logs:
+                audit(logs, c, "denied", reason=exc.detail)
+            raise
+    return response
+
+
+@app.post("/login")
+def login(body: Login):
+    guard(
+        hmac.compare_digest(
+            body.secret.get_secret_value().encode(),
+            cfg.admin_bootstrap_secret.get_secret_value().encode(),
+        ),
+        "Access denied",
+        403,
+    )
+    return {"token": token("operator", uid(), now() + timedelta(minutes=30))}
+
+
+def context(db, c):
+    actions = list(db.scalars(select(Action).filter_by(call=c.id).order_by(Action.version)))
+    return dict(
+        id=c.id,
+        phase=c.phase,
+        language=c.language,
+        verified=c.verified,
+        voice=c.voice,
+        department=c.context.get("department", "General"),
+        reason=c.context.get("reason", ""),
+        actions=[dict(summary=a.summary, state=a.state, ref=a.id) for a in actions],
+        result=c.receipt,
+    )
+
+
+@app.get("/queue")
+def queue(user=Depends(principal)):
+    identity = operator(user)
+    with sessions()() as db:
+        return [
+            context(db, c)
+            for c in db.scalars(
+                select(Call)
+                .where(Call.phase.in_(["queued", "operator"]), Call.expires > now())
+                .order_by(Call.created.desc())
+                .limit(50)
+            )
+            if c.operator in (None, identity)
+        ]
+
+
+@app.post("/take/{key}")
+def take(key: UUID, user=Depends(principal)):
+    identity = operator(user)
+    with sessions().begin() as db:
+        c = db.get(Call, str(key), with_for_update=True)
+        guard(
+            c
+            and c.expires > now()
+            and (c.phase == "queued" or c.phase == "operator" and c.operator == identity)
+        )
+        discard(db, c, "operator")
+        c.phase = "operator"
+        c.operator = identity
+        c.version += 1
+        audit(db, c, "accepted", operator=identity)
+        return dict(
+            context=context(db, c),
+            media=video_token(c, "operator-" + identity) if c.voice else None,
+        )
+
+
+@app.get("/timeline/{key}")
+def timeline(key: UUID, user=Depends(principal)):
+    identity = operator(user)
+    with sessions()() as db:
+        c = db.get(Call, str(key))
+        guard(c and c.operator == identity, "Accept this call first.", 403)
+        return [
+            dict(
+                at=row.at,
+                kind=row.kind,
+                **{
+                    k: v
+                    for k, v in row.data.items()
+                    if k not in ("fingerprint", "reply", "workspace", "checkpoint")
+                },
+            )
+            for row in db.scalars(select(Audit).filter_by(call=c.id).order_by(Audit.sequence))
+        ]
