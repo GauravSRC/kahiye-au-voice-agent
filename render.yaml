@@ -1,0 +1,48 @@
+services:
+  - type: web
+    name: kahiye-api
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    plan: starter
+    autoDeploy: false
+    healthCheckPath: /health
+    envVars:
+      - key: APP_MODE
+        value: live
+      - key: DATABASE_URL
+        sync: false
+      - key: SESSION_SIGNING_SECRET
+        generateValue: true
+      - key: ADMIN_BOOTSTRAP_SECRET
+        sync: false
+      - key: ALLOWED_ORIGINS
+        sync: false
+      - key: OPENAI_API_KEY
+        sync: false
+      - key: INTERNAL_AGENT_SECRET
+        sync: false
+      - key: LIVEKIT_API_KEY
+        sync: false
+      - key: LIVEKIT_API_SECRET
+        sync: false
+      - key: LIVEKIT_URL
+        sync: false
+  - type: worker
+    name: kahiye-voice
+    runtime: docker
+    dockerfilePath: ./Dockerfile.worker
+    plan: starter
+    autoDeploy: false
+    envVars:
+      - key: API_BASE_URL
+        sync: false
+      - key: SARVAM_API_KEY
+        sync: false
+      - key: INTERNAL_AGENT_SECRET
+        sync: false
+      - key: LIVEKIT_API_KEY
+        sync: false
+      - key: LIVEKIT_API_SECRET
+        sync: false
+      - key: LIVEKIT_URL
+        sync: false

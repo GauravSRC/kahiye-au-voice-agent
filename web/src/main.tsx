@@ -75,6 +75,7 @@ function Caller() {
   const [alias, setAlias] = useState("Demo 001");
   const [inbox, setInbox] = useState("");
   const [muted, setMuted] = useState(false);
+  const [operatorAudio, setOperatorAudio] = useState(false);
   const [show, setShow] = useState(true);
   const room = useRef<Room | null>(null);
   const timing = useRef<ReturnType<typeof audioTiming> | null>(null);
@@ -151,7 +152,12 @@ function Caller() {
           .then((s) => sendEvent(c, s, "metrics", "", { [key]: ms }))
           .catch(() => {});
       });
-      room.current = await connect(c.media, setError, timing.current.attach);
+      room.current = await connect(
+        c.media,
+        setError,
+        timing.current.attach,
+        setOperatorAudio,
+      );
     }
     return c;
   }
@@ -220,6 +226,7 @@ function Caller() {
     setLines([]);
     setInput("");
     setMuted(false);
+    setOperatorAudio(false);
     setError("");
     seen.current = -1;
     if (call && state) await sendEvent(call, state, "end");
@@ -447,7 +454,9 @@ function Caller() {
             <p className="notice">
               {state?.phase === "operator"
                 ? voice
-                  ? "Operator accepted. Waiting for audio."
+                  ? operatorAudio
+                    ? "Operator audio connected."
+                    : "Operator accepted. Waiting for audio."
                   : "Operator accepted this text simulation."
                 : "In the simulated support queue. No operator has joined yet."}
             </p>

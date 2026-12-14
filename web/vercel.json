@@ -1,0 +1,9 @@
+{
+  "framework": "vite",
+  "rewrites":[{"source":"/operator","destination":"/index.html"}],
+  "headers":[{"source":"/(.*)","headers":[
+    {"key":"Permissions-Policy","value":"microphone=(self), camera=()"},
+    {"key":"Referrer-Policy","value":"no-referrer"},
+    {"key":"X-Frame-Options","value":"DENY"}
+  ]}]
+}

@@ -202,8 +202,6 @@ async def feed(audio, stream, dialogue):
 async def job(ctx: agents.JobContext):
     cfg = WorkerSettings()
     metadata = json.loads(ctx.job.metadata)
-    if metadata["room"] != ctx.room.name and ctx.room.name:
-        return
     await ctx.connect(auto_subscribe=agents.AutoSubscribe.AUDIO_ONLY)
     if ctx.room.name != metadata["room"]:
         return

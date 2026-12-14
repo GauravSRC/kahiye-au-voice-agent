@@ -1,5 +1,6 @@
 """Run after the production build. Local fixture DB and two isolated browser contexts."""
 
+import sys
 import threading
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -46,14 +47,27 @@ def run():
         assert api.started
         with sync_playwright() as p:
             browser = p.chromium.launch(channel="chrome", headless=True)
-            page = browser.new_page(viewport={"width": 1380, "height": 920})
+            recording = "--record" in sys.argv
+            size = {"width": 1380, "height": 920}
+            video = (
+                {"record_video_dir": str(folder / "raw"), "record_video_size": size}
+                if recording
+                else {}
+            )
+            page = browser.new_page(viewport=size, **video)
             page.set_default_timeout(15000)
             url = "http://127.0.0.1:5173"
             page.goto(url)
+            if recording:
+                page.add_style_tag(
+                    content='aside form strong { visibility:hidden!important } aside form strong::after { visibility:visible; content:"Private"; }'
+                )
             page.evaluate("document.fonts.ready")
 
             def capture(name):
                 page.screenshot(path=folder / (name + ".png"), full_page=True)
+                if recording:
+                    page.wait_for_timeout(2250)
 
             def send(text):
                 page.get_by_label("Message").fill(text)
@@ -65,7 +79,7 @@ def run():
             page.get_by_text("Independent fixture / basic", exact=True).wait_for()
             capture("knowledge")
             page.get_by_text("Get demo code").click()
-            code = page.locator("aside strong").inner_text()
+            code = page.locator("aside strong").text_content()
             page.get_by_label("Verification code").fill(code)
             page.get_by_role("button", name="Verify", exact=True).click()
             page.get_by_text("Demo 001 verified").wait_for()
@@ -92,11 +106,18 @@ def run():
             op.get_by_text("executed", exact=True).wait_for()
             op.screenshot(path=folder / "operator.png", full_page=True)
             page.get_by_text("Operator accepted", exact=False).wait_for()
+            if recording:
+                page.wait_for_timeout(2300)
             page.get_by_text("End session").click()
             page.get_by_text("Start call").wait_for()
             page.set_viewport_size({"width": 390, "height": 844})
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
             capture("mobile")
+            if recording:
+                video = page.video
+                page.close()
+                video.save_as(folder / "Kahiye-text-demo.webm")
+                video.delete()
             browser.close()
             print("PASS: two browser contexts, text mode")
     finally:

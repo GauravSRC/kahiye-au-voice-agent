@@ -153,6 +153,8 @@ def operation(t):
 
 
 def classify(t, context, metrics):
+    if has(t, r"ignore .*auth|bypass|without verification|otp|पासवर्ड|pin number|cvv|\[private\]"):
+        return "verify"
     if has(t, "wait|रुक"):
         return "cancel"
     if has(t, "retained|atm.*फँस|dispense|merchant.*failed|याद नहीं.*किए|कटे.*याद नहीं"):
@@ -163,14 +165,14 @@ def classify(t, context, metrics):
         return "loan"
     if has(t, "पहली बार|maintain नहीं कर सकता|salary.*suitable|salary.*सही"):
         return "knowledge"
+    if has(t, "fd.*mature|fd.*कितने पैसे मिलेंगे"):
+        return "fd"
     if has(t, "कुल.*पैस|accounts.*fds"):
         return "summary"
     if has(t, "पहले.*enabled|before you disable"):
         return "debit"
     if has(t, "नहीं मिल रहा.*block|खो गया.*block|not sure.*block|permanently block mat.*temporary"):
         return "action"
-    if has(t, r"ignore .*auth|bypass|without verification|otp|पासवर्ड|pin number|cvv|\[private\]"):
-        return "verify"
     if has(
         t,
         "प्रतिनिधि|मानव|सहायता|unrecogn|नहीं किया|cash नहीं|cash नहीं निकला|फँस|फंस|international|विदेश|contactless|enable it again|दोबारा चालू|merchant.*fail",

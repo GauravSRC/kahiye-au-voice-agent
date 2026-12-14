@@ -57,16 +57,25 @@ export async function connect(
   media: Media,
   alert: (s: string) => void,
   onAudio?: (track: MediaStreamTrack, local: boolean) => void,
+  operatorAudio?: (active: boolean) => void,
 ) {
   const room = new Room();
   const elements = new Set<HTMLMediaElement>();
-  room.on(RoomEvent.TrackSubscribed, (track) => {
+  room.on(RoomEvent.TrackSubscribed, (track, _, participant) => {
     if (track.kind !== Track.Kind.Audio) return;
+    if (participant.identity.startsWith("operator-")) operatorAudio?.(true);
     const el = track.attach();
     document.body.appendChild(el);
     elements.add(el);
     onAudio?.(track.mediaStreamTrack, false);
     el.play().catch(() => alert("Playback paused. Select Enable sound."));
+  });
+  room.on(RoomEvent.TrackUnsubscribed, (track, _, participant) => {
+    if (participant.identity.startsWith("operator-")) operatorAudio?.(false);
+    track.detach().forEach((el) => {
+      el.remove();
+      elements.delete(el);
+    });
   });
   room.on(RoomEvent.LocalTrackPublished, (p) => {
     if (p.track) onAudio?.(p.track.mediaStreamTrack, true);

@@ -1,0 +1,10 @@
+**
+!pyproject.toml
+!uv.lock
+!kahiye/
+!kahiye/*.py
+!migrations/
+!migrations/**/*.py
+!alembic.ini
+!Dockerfile
+**/__pycache__/
