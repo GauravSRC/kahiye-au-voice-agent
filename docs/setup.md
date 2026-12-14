@@ -1,0 +1,41 @@
+# Local and hosted setup
+
+## Development machine
+
+Tested on Windows PowerShell 5.1 with Python 3.12.3, uv 0.8.12, Node 22.14.0, npm 10.9.2 and PostgreSQL 16 through Docker Desktop. Use the lockfiles. The browser SDK is pinned to 2.17.2 for Node 22.14. npm flags possible Chrome 160+ media issues. Test a compatible browser or upgrade Node and the SDK together and repeat media checks. Linux users can replace `.venv\Scripts\` with `.venv/bin/`, `py -3.12` with `python3.12` and `npm.cmd` with `npm`.
+
+Run README setup first. The setup module reads [.env.example](../.env.example) and uses Python secrets.token_urlsafe for independent database, signing, operator and worker credentials. It refuses existing files. Use a private editor, keep values out of chat, terminals, screenshots and commits. Inspect system environment variable **names** for overrides before switching projects. Process variables take precedence over dotenv. Keep the API and worker on separate services. Give the worker only the keys listed for it. Never source the API environment into its process.
+
+## Private import
+
+Set RESOURCE_DIR in the API .env to the organizer folder or a parent such as resources. Quote paths with spaces. The default is "Usecase 3_BharatVoice". In a root PowerShell terminal run
+
+```powershell
+.\.venv\Scripts\python -m kahiye.ingest --official
+```
+
+The importer discovers Inbound_Voice_Agent_Dummy_Data.xlsx, Assets_KB, CASA+TD KB and MF HI LI 3IN1 KB DOCX files and the 23 April rates PDF recursively, ignoring punctuation and common numeric copy suffixes. Keep only one version of each. Review the directory as trusted input before importing. Test Cases.docx is required for the private benchmark. Figures and dictionaries are documented in the matrix. Calling ingest without the flag switches **new** sessions to two independently generated profiles. The data selector is an administration command. Use a dedicated development database for tests, which temporarily select the fixture. Stop serving other users during evaluation. Docker Compose binds only 127.0.0.1:55432 and preserves its volume across `docker compose down`.
+
+## Live providers and account ownership
+
+1. In [LiveKit Cloud](https://cloud.livekit.io/) create a project. Copy the project WebSocket URL and a key pair from Settings → API keys. Enter LIVEKIT_URL, LIVEKIT_API_KEY and LIVEKIT_API_SECRET in both .env and .env.worker. Use the same AGENT_NAME and INTERNAL_AGENT_SECRET in both. The latter is generated locally. No inbound worker URL is needed.
+2. Create a [Sarvam](https://dashboard.sarvam.ai/) account and generate a dashboard API key. Set SARVAM_API_KEY **only** in .env.worker. Confirm realtime streaming entitlement. The tested constructors use the pinned 1.9.2 plugins, Sarvam VAD, saaras:v4, auto, transcribe and bulbul:v3 with shubh. To opt into the final-utterance legacy adapter set SARVAM_STT_API=legacy and SARVAM_STT_MODEL=saaras:v3 and restart. It uses language unknown and has different partial and interruption behaviour. Both constructors are covered offline. No automatic endpoint fallback. [STT](https://docs.livekit.io/agents/models/stt/sarvam/) · [TTS](https://docs.livekit.io/agents/models/tts/sarvam/) · [Sarvam realtime](https://docs.sarvam.ai/api/api-guides-tutorials/speech-to-text/realtime-streaming)
+3. Select a funded [OpenAI API project](https://platform.openai.com/api-keys) and create a project key for OPENAI_API_KEY **only** in .env. Check quota and access to gpt-6-luna with reasoning effort none and text-embedding-3-small. A Codex sign-in supplies no runtime key. If eligible, activate the ChatGPT API credit benefit and confirm the receiving API organization and billing balance. [Credits](https://developers.openai.com/api/docs/guides/chatgpt-api-credits) · [Luna](https://developers.openai.com/api/docs/models/gpt-6-luna) · [Structured outputs](https://developers.openai.com/api/docs/guides/structured-outputs) · [Embeddings](https://developers.openai.com/api/docs/models/text-embedding-3-small)
+4. Set APP_MODE=live in .env. API_BASE_URL in .env.worker must point to the API. Verify authorization for external processing before embedding private knowledge or sending audio. Run the selected import again for live vectors, then restart the API. Use the independent fixture if organizer content must stay local. In a third root terminal run
+
+```powershell
+.\.venv\Scripts\python -m kahiye.worker start
+```
+
+Visit [readiness](http://127.0.0.1:8000/ready) to check import, mode, provider configuration and the recent worker registration heartbeat. /health checks HTTP liveness. A green readiness response checks configuration, not account entitlement. Select Start call from localhost or HTTPS and allow microphone and audio. End and reconnect after provider disconnects. Use the operator desk in a separate browser profile. Enter ADMIN_BOOTSTRAP_SECRET from the API's private settings in the sign-in form. This prototype has one manually provisioned operator credential. Tokens are scoped to individual logins. Rotate the private value and signing key to revoke access.
+
+## Optional deployment, in order
+
+1. Use GitHub to review the remote repository and proposed public files. Publish the reviewed branch and check anonymous access. Keep the organizer directory local. There is no dependency on AU AWS access.
+2. Create a [Supabase](https://supabase.com/dashboard) PostgreSQL project. In Connect → Session pooler copy the exact host, port, database and username for the persistent IPv4 backend. Percent-encode the database password. Change the URL scheme to postgresql+psycopg and enable TLS with sslmode=require or verify-full and the dashboard CA. Use a private server role with schema creation privileges for migration, then a runtime role with USAGE on kahiye, SELECT on its tables, INSERT on audit and USAGE on sequences, SELECT/INSERT/UPDATE on interaction, proposal and settings, plus SELECT/INSERT/UPDATE/DELETE on overlay. Keep the schema outside exposed API schemas. Revoke anonymous and authenticated application role access. Never grant the runtime role UPDATE, DELETE or TRUNCATE on audit or baseline data. The app uses four pooled sessions plus two overflow. [Connection guide](https://supabase.com/docs/guides/database/connecting-to-postgres)
+3. From a private migration environment with the target DATABASE_URL in .env, run the README migration and intended live import once. Restore local configuration after provisioning. Use the same model IDs on import and API hosts. Avoid running test suites against this database.
+4. Create a [Vercel](https://vercel.com/) project rooted at web for the reviewed GitHub branch. Note the assigned HTTPS origin. Set VITE_API_BASE_URL to the final Render API origin and redeploy after creating the API. The browser bundles every VITE_ value. Only this public URL is required.
+5. Create a [Render](https://dashboard.render.com/) Blueprint with render.yaml. Review paid starter plans before accepting. Supply API secrets through Render Environment including the runtime DATABASE_URL, administrator key and exact ALLOWED_ORIGINS without trailing slash. Set the worker API_BASE_URL to the Render API HTTPS origin. Use matching internal and LiveKit credentials. Keep defaults for absent optional settings. Select regions near the database and callers. Deploy the API, worker, then rebuild Vercel. Worker registration is outbound. Free web instances can sleep and cold-start. Background workers need paid compute. No local speech models are loaded. The Windows adapter construction check used about 159 MiB RSS in one Python process. Measure the parent, active jobs and actual calls before sizing. [Workers](https://render.com/docs/background-workers) · [Free service limits](https://render.com/docs/free)
+6. Check /ready. Run all four walkthroughs with actual microphones in two browsers. Test interruption, autoplay, cross-origin bearer requests, disconnect cleanup and the operator joining the intended room. Record regions and latency before advertising a demo URL. Audio travels via LiveKit. No hosted region has been verified here.
+
+Future AU sandbox portability would use the same two containers, a private PostgreSQL service and sandbox-provided secrets after approval.
