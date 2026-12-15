@@ -58,7 +58,7 @@ class Dialogue:
         resp = await self.client.get("/state")
         resp.raise_for_status()
         self.state = resp.json()
-        if self.state["phase"] in ("operator", "ended"):
+        if self.state["phase"] in ("connecting", "connected", "failed", "operator", "ended"):
             self.stop()
 
     def stop(self):
@@ -156,10 +156,10 @@ class Dialogue:
             )
         except asyncio.CancelledError:
             raise
-        except Exception:
-            logging.error("Speech response unavailable")
+        except Exception as exc:
+            logging.error("Speech response unavailable (%s)", type(exc).__name__)
             try:
-                await self.send("error", generation)
+                await self.send("error", generation, speech_id="response-" + type(exc).__name__)
             finally:
                 self.stop()
         finally:
@@ -167,28 +167,35 @@ class Dialogue:
                 self.speaking = False
 
     async def listen(self, stream):
-        parts = []
+        # Sarvam realtime VAD can send END before FINAL. Pair both once per
+        # utterance, and discard any unfinished state on a new speech start.
         active = False
+        stopped = None
+        parts = []
+        delay = None
         started = monotonic()
         async for event in stream:
             if event.type == EventType.START_OF_SPEECH:
                 parts.clear()
-                delay = None
+                stopped = delay = None
                 started = monotonic()
                 active = await self.start()
-            elif event.type == EventType.FINAL_TRANSCRIPT and active and event.alternatives:
+                continue
+            if not active:
+                continue
+            if event.type == EventType.FINAL_TRANSCRIPT and event.alternatives:
                 parts.append(event.alternatives[0].text)
                 offset = getattr(event.alternatives[0], "end_time", 0)
-                if 0 < offset <= self.audio_position:
+                if offset and 0 < offset <= self.audio_position:
                     delay = self.audio_position - offset
-            elif event.type == EventType.END_OF_SPEECH and active:
+            elif event.type == EventType.END_OF_SPEECH:
+                stopped = monotonic()
+            text = " ".join(parts).strip()
+            if stopped is not None and text:
                 active = False
-                text = " ".join(parts).strip()
-                if text:
-                    end = monotonic()
-                    self.task = asyncio.create_task(
-                        self.respond(text, self.generation, end, end - started, delay)
-                    )
+                self.task = asyncio.create_task(
+                    self.respond(text, self.generation, stopped, stopped - started, delay)
+                )
         raise ConnectionError("Sarvam stream closed")
 
 
@@ -227,6 +234,7 @@ async def job(ctx: agents.JobContext):
             if participant.identity == "caller":
                 d.stop()
 
+        failure = "stream-ended"
         try:
             await d.refresh()
             if d.stopped.is_set():
@@ -263,6 +271,9 @@ async def job(ctx: agents.JobContext):
                                 break
                             status = await client.get("/state")
                             if status.status_code != 200 or status.json()["phase"] in (
+                                "connecting",
+                                "connected",
+                                "failed",
                                 "operator",
                                 "ended",
                             ):
@@ -271,12 +282,13 @@ async def job(ctx: agents.JobContext):
                     for task in tasks:
                         task.cancel()
                     await asyncio.gather(*tasks, return_exceptions=True)
-        except Exception:
-            logging.error("Media stopped. Check STT entitlement and reconnect.")
+        except Exception as exc:
+            failure = "media-" + type(exc).__name__
+            logging.error("Media stopped (%s)", failure)
         finally:
             try:
-                if not d.stopped.is_set() or d.state.get("phase") != "operator":
-                    await d.send("error", d.generation)
+                if not d.stopped.is_set():
+                    await d.send("error", d.generation, speech_id=failure)
             finally:
                 d.stop()
                 await asyncio.gather(
@@ -290,7 +302,7 @@ async def heartbeat(cfg, server):
         while True:
             try:
                 if server._registered.is_set():
-                    await client.post(
+                    response = await client.post(
                         "/worker",
                         headers={
                             "Authorization": "Bearer "
@@ -304,6 +316,7 @@ async def heartbeat(cfg, server):
                             "name": cfg.agent_name,
                         },
                     )
+                    response.raise_for_status()
             except httpx.HTTPError:
                 logging.warning("API heartbeat unavailable")
             await asyncio.sleep(10)
@@ -318,6 +331,8 @@ def main():
         api_key=cfg.livekit_api_key,
         api_secret=cfg.livekit_api_secret.get_secret_value(),
         num_idle_processes=0,
+        job_executor_type=agents.JobExecutorType.THREAD,
+        drain_timeout=20,
     )
     server.rtc_session(agent_name=cfg.agent_name)(job)
     tasks = set()

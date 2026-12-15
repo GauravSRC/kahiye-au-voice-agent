@@ -22,7 +22,7 @@ def suffixes(text):
 def select_products(c, t, items, kind):
     digits = suffixes(t)
     if digits:
-        return [p for p in items if p.suffix == digits[-1]]
+        return [p for p in items if len(set(digits)) == 1 and p.suffix == digits[0]]
     if kind == "balance" and has(t, "salary|वेतन"):
         return [p for p in items if "salary" in (p.data["variant"] or "").lower()]
     if kind == "balance" and has(t, "second|दूसरा|दूसरे|first one|पहला"):
@@ -50,7 +50,7 @@ def clarify(c, intent, message=None):
 
 def action(db, c, t):
     kind = card_type(t)
-    if not kind and channels(t):
+    if not kind and channels(t) and not has(t, r"\bcredit\b|क्रेडिट"):
         kind = "debit"
     if not kind:
         return clarify(
@@ -200,7 +200,9 @@ def read(db, c, t, intent):
         c.context = {**c.context, "selected": p.id}
     d = p.data
     if kind == "balance":
-        if has(t, "minimum|maintain|benefit|charge|lower|why|क्यों|फायदे|चार्ज"):
+        if has(t, "minimum|maintain|benefit|charge|lower|फायदे|चार्ज") or (
+            has(t, "why|क्यों") and not has(t, r"\bzero\b|शून्य|shunya")
+        ):
             return clarify(c, intent)
         label = say(c, "Available balance", "उपलब्ध राशि", "Available balance hai")
         msg = (
@@ -211,6 +213,13 @@ def read(db, c, t, intent):
                 for x in items
             )
         )
+        if has(t, "why|क्यों|kyun"):
+            msg += say(
+                c,
+                ". The record gives no reason.",
+                ". कारण दर्ज नहीं है।",
+                ". Reason record mein nahi hai.",
+            )
     elif kind == "fd":
         if has(
             t,

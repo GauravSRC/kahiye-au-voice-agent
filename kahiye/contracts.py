@@ -86,7 +86,10 @@ class WorkerSettings(Shared):
         valid = {"legacy": {"saaras:v3"}, "realtime": {"saaras:v4", "saaras:v3-realtime"}}
         if self.sarvam_stt_model not in valid[self.sarvam_stt_api]:
             raise ValueError("Check Sarvam model and endpoint pairing")
-        if not re.match(r"^https://|^http://(localhost|127\.0\.0\.1):\d+$", self.api_base_url):
+        if not re.match(
+            r"^https://|^http://(localhost|127\.0\.0\.1|host\.docker\.internal):\d+$",
+            self.api_base_url,
+        ):
             raise ValueError("Use HTTPS outside localhost")
         return self
 
@@ -106,6 +109,7 @@ class Event(Input):
         "interrupt",
         "present",
         "played",
+        "invalidate",
         "confirm",
         "cancel",
         "end",

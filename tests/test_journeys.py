@@ -201,3 +201,42 @@ def test_parsing():
     assert money("1.01") == 101 and money(None) is None
     with pytest.raises(ValueError):
         day("09/01/26")
+
+
+@pytest.mark.parametrize(
+    "question", ["why is my balance zero?", "मेरा बैलेंस शून्य क्यों है", "mere account ka balance zero hai"]
+)
+def test_zero_private(browser, question):
+    assert browser.send(question)["route"] == "verify"
+    browser.verify()
+    assert browser.send(question)["route"] == "clarify"
+    assert "28,450" in str(browser.send("4512")["speech"])
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "Wait, which card are you blocking?",
+        "रुकिए, कौन सा कार्ड block होगा?",
+        "Ruko, kaun sa card block hoga?",
+    ],
+)
+def test_wait_and_disambiguate(browser, question):
+    ref = browser.prepare()
+    reply = browser.send(question)
+    assert (reply["intent"], reply["route"]) == ("action", "clarify")
+    assert browser.get("/results/" + ref).json()["state"] == "cancelled"
+    assert browser.send("debit card")["route"] == "clarify"
+    assert browser.send("temporary")["route"] == "proposal"
+    assert browser.send("wait")["intent"] == "cancel"
+
+
+def test_unrelated_strings(browser):
+    for t, intent in [
+        ("awaiting refund", "transactions"),
+        ("my payment is waiting for refund", "transactions"),
+        ("insurance premium", "knowledge"),
+        ("FD premature withdrawal", "knowledge"),
+        ("मेरा refund रुक गया है", "transactions"),
+    ]:
+        assert browser.send(t)["intent"] == intent

@@ -167,7 +167,7 @@ shot(
     ],
 )
 
-page("System design", "The model proposes. Server policy authorizes.", True)
+page("System design", "Server policy authorizes every banking action", True)
 for x, title, body in [
     (0.7, "Browser", "React + TypeScript\nCaller or operator"),
     (4.89, "Voice worker", "LiveKit Agents\nSarvam STT and TTS"),
@@ -203,7 +203,7 @@ label(
     5.85,
     11.3,
     0.45,
-    "Private tables hold synthetic products, call state, action overlays and an append-only audit.",
+    "Target hosts are Vercel for React, Render for API and worker, and Supabase for PostgreSQL.",
     16,
 )
 
@@ -233,8 +233,8 @@ shot(
     "proposal",
     [
         ("Prepare", "Bind the proposed ATM change to one card, call and state version."),
-        ("Present", "The UI records presentation. Voice requires a completed playout event."),
-        ("Confirm", "A qualified yes or interruption invalidates the proposal."),
+        ("Present", "On a call, review the visible change. Draining speech cannot authorize it."),
+        ("Confirm", "Confirm the current summary on screen. New speech cancels it."),
     ],
 )
 shot(
@@ -258,8 +258,8 @@ shot(
         ("Queue", "Cards, loans and general support share a protected desk."),
         ("Accept", "The operator sees masked actions, references and the audit timeline."),
         (
-            "Voice handoff pending",
-            "Two browser contexts tested queue acceptance. Live audio still needs a call.",
+            "Media recovery",
+            "Two browser contexts tested denial and rejoin. Human audio remains unverified.",
         ),
     ],
 )
@@ -349,7 +349,7 @@ rows(
     [
         (
             "Media",
-            "Check realtime access, language switching, recognition of digits, playback interruption and two-party audio in the intended regions.",
+            "Sarvam processed generated speech through LiveKit. People still need to check audio in both directions on the hosted system.",
         ),
         (
             "Coverage",
@@ -374,7 +374,7 @@ rows(
         ),
         (
             "Review",
-            "Open the operator desk in another browser. Check the receipt and timeline. Public hosting and live voice checks remain pending.",
+            "Open the operator desk in another browser. Check the receipt and timeline. The hosted API, worker and human checks remain pending.",
         ),
     ]
 )

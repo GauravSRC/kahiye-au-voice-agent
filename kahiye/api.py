@@ -5,6 +5,7 @@ import time
 from collections import defaultdict, deque
 from contextlib import asynccontextmanager
 from datetime import timedelta
+from typing import Literal
 from uuid import UUID
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
@@ -78,6 +79,15 @@ def finish(db, c):
     audit(db, c, "ended")
 
 
+def release(c, db, reason):
+    attempt = c.context.get("attempt")
+    c.context = {**c.context, "attempt": None, "departure": attempt, "reason_failed": reason}
+    c.operator = None
+    c.phase = "failed"
+    c.version += 1
+    audit(db, c, "handoff_failed", reason=reason)
+
+
 def clean():
     with sessions().begin() as db:
         for c in db.scalars(
@@ -95,6 +105,13 @@ def clean():
             .with_for_update(skip_locked=True)
         ):
             finish(db, c)
+        for c in db.scalars(
+            select(Call)
+            .where(Call.phase.in_(["connecting", "connected"]))
+            .with_for_update(skip_locked=True)
+        ):
+            if c.context["deadline"] < time.time():
+                release(c, db, "media timeout")
         db.execute(
             delete(Overlay).where(
                 Overlay.workspace.in_(select(Call.workspace).where(Call.expires <= now()))
@@ -107,9 +124,44 @@ def clean():
         ]
 
 
+def departures():
+    with sessions()() as db:
+        return [
+            (c.id, c.room, c.context["departure"])
+            for c in db.scalars(
+                select(Call).where(
+                    Call.context["departure"].astext.is_not(None), Call.expires > now()
+                )
+            )
+        ]
+
+
+async def remove_departed():
+    if cfg.app_mode != "live":
+        return
+    for key, room, attempt in await asyncio.to_thread(departures):
+        try:
+            async with (
+                asyncio.timeout(5),
+                lk.LiveKitAPI(
+                    cfg.livekit_url, cfg.livekit_api_key, cfg.livekit_api_secret.get_secret_value()
+                ) as client,
+            ):
+                await client.room.remove_participant(
+                    lk.RoomParticipantIdentity(room=room, identity="operator-" + attempt)
+                )
+        except Exception:
+            continue
+        with sessions().begin() as db:
+            c = db.get(Call, key, with_for_update=True)
+            if c.context.get("departure") == attempt:
+                c.context = {**c.context, "departure": None}
+
+
 async def sweep():
     while True:
         try:
+            await remove_departed()
             for room in await asyncio.to_thread(clean):
                 if await close_room(room):
                     with sessions().begin() as db:
@@ -291,7 +343,7 @@ def create(body: NewCall):
                 .select_from(Call)
                 .where(Call.voice, Call.phase != "ended", Call.expires > now())
             )
-            guard(count < 3, "Voice capacity reached. Try text.", 429)
+            guard(count < 1, "Voice capacity reached. Try text.", 429)
         data = db.get(Config, "active").data
         c = Call(
             language=body.language,
@@ -356,6 +408,7 @@ def snapshot(db, c):
         else {},
         error=c.context.get("error"),
         generation=c.generation,
+        attempt=c.context.get("attempt"),
     )
 
 
@@ -393,8 +446,8 @@ def process(db, c, e, worker):
         or (
             not worker
             and (
-                e.kind in ("end", "confirm", "cancel", "metrics")
-                or e.kind in ("turn", "present")
+                e.kind in ("end", "confirm", "cancel", "metrics", "present", "invalidate")
+                or e.kind == "turn"
                 and not c.voice
             )
         ),
@@ -412,7 +465,7 @@ def process(db, c, e, worker):
     guard(
         c.phase == "bot"
         or e.kind == "end"
-        or c.phase == "queued"
+        or c.phase in ("queued", "connecting", "connected", "failed")
         and e.kind in ("metrics", "error")
     )
     guard(e.version == c.version or e.kind == "end")
@@ -437,24 +490,37 @@ def process(db, c, e, worker):
                 .limit(1)
             )
         )
-        if c.pending and (e.kind == "interrupt" or not pending(db, c).checkpoint):
+        if c.pending:
             discard(db, c, "interrupted")
             c.version += 1
             c.last = {}
         c.generation = str(e.generation)
         c.context = {**c.context, "listening": True}
         reply.version = c.version
-        if c.pending:
-            reply.proposal = view(pending(db, c))
     elif e.kind in ("metrics", "error"):
         guard(str(e.generation) == c.generation)
-        if e.kind == "error":
+        if e.kind == "error" and c.phase == "bot":
             discard(db, c, "media unavailable")
             c.context = {
                 **c.context,
                 "error": "Voice disconnected. End this call and retry or use text.",
             }
-    elif e.kind in ("present", "played"):
+    elif e.kind == "played":
+        guard(
+            worker
+            and e.speech_id
+            and str(e.generation) == c.generation
+            and c.pending == str(e.proposal)
+        )
+        # A worker queue drain is timing telemetry only.
+    elif e.kind == "invalidate":
+        guard(c.voice and str(e.generation) == c.generation)
+        discard(db, c, "media changed")
+        c.version += 1
+        c.last = {}
+        c.context = {**c.context, "listening": False}
+        reply.version = c.version
+    elif e.kind == "present":
         reply = present(db, c, e, worker)
     else:
         if worker:
@@ -537,7 +603,10 @@ def queue(user=Depends(principal)):
             context(db, c)
             for c in db.scalars(
                 select(Call)
-                .where(Call.phase.in_(["queued", "operator"]), Call.expires > now())
+                .where(
+                    Call.phase.in_(["queued", "failed", "connecting", "connected", "operator"]),
+                    Call.expires > now(),
+                )
                 .order_by(Call.created.desc())
                 .limit(50)
             )
@@ -553,17 +622,66 @@ def take(key: UUID, user=Depends(principal)):
         guard(
             c
             and c.expires > now()
-            and (c.phase == "queued" or c.phase == "operator" and c.operator == identity)
+            and (
+                c.phase in ("queued", "failed") or c.phase == "operator" and c.operator == identity
+            )
         )
         discard(db, c, "operator")
-        c.phase = "operator"
+        c.phase = "connecting" if c.voice else "operator"
+        attempt = uid() if c.voice else None
+        if c.voice:
+            c.context = {
+                **c.context,
+                "attempt": attempt,
+                "caller_at": 0,
+                "operator_at": 0,
+                "deadline": time.time() + 35,
+            }
         c.operator = identity
         c.version += 1
         audit(db, c, "accepted", operator=identity)
         return dict(
             context=context(db, c),
-            media=video_token(c, "operator-" + identity) if c.voice else None,
+            media=video_token(c, "operator-" + attempt) if c.voice else None,
+            attempt=attempt,
         )
+
+
+class MediaReport(Input):
+    attempt: UUID
+    status: Literal["ready", "waiting", "failed"]
+
+
+@app.post("/media/{key}")
+def report_media(key: UUID, body: MediaReport, user=Depends(principal)):
+    with sessions().begin() as db:
+        c = db.get(Call, str(key), with_for_update=True)
+        guard(c and c.voice and c.expires > now() and c.phase in ("connecting", "connected"))
+        role = user["role"]
+        guard(
+            (role == "operator" and c.operator == user["sub"])
+            or (role == "caller" and user["sub"] == c.id),
+            "Wrong session",
+            403,
+        )
+        guard(str(body.attempt) == c.context["attempt"], "Superseded connection")
+        at = time.time()
+        if body.status == "failed" or c.context["deadline"] < at:
+            release(c, db, role + " disconnected" if body.status == "failed" else "media timeout")
+        else:
+            times = {**c.context, role + "_at": at if body.status == "ready" else 0}
+            last = min(times["caller_at"], times["operator_at"])
+            connected = at - last < 12
+            phase = "connected" if connected else "connecting"
+            if phase != c.phase:
+                c.phase = phase
+                c.version += 1
+                audit(db, c, "media_" + phase)
+                times["deadline"] = at + 20
+            if connected:
+                times["deadline"] = last + 20
+            c.context = times
+        return {"phase": c.phase}
 
 
 @app.get("/timeline/{key}")

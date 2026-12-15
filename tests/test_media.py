@@ -34,7 +34,7 @@ def test_interrupt_prevents_voice_consent():
         gen = uid()
         worker.send(kind="start", generation=gen)
         p = worker.send("temporarily block debit card", generation=gen)["proposal"]
-        assert b.post("/events", **b.event(kind="present")).status_code == 403
+        assert worker.post("/events", **worker.event(kind="present")).status_code == 403
         delayed = worker.event(kind="played", generation=gen, speech_id="tts-1")
         new = uid()
         worker.send(kind="interrupt", generation=new)
@@ -45,9 +45,19 @@ def test_interrupt_prevents_voice_consent():
         worker.send(kind="start", generation=gen)
         worker.send("disable online payments", generation=gen)
         worker.send(kind="played", generation=gen, speech_id="tts-2")
+        assert not b.get("/state").json()["proposal"]["checkpoint"]
+        assert b.post("/events", **b.event(kind="confirm", generation=gen)).status_code == 403
+        b.send(kind="present")
+        stale = b.event(kind="confirm", generation=gen)
         next_gen = uid()
         worker.send(kind="start", generation=next_gen)
-        assert worker.send("haan", generation=next_gen)["result"]["state"] == "Disabled"
+        assert b.post("/events", **stale).status_code == 409
+        assert worker.send("haan", generation=next_gen)["route"] == "clarify"
+        gen = uid()
+        worker.send(kind="start", generation=gen)
+        worker.send("disable online payments", generation=gen)
+        b.send(kind="present")
+        assert b.send(kind="confirm", generation=gen)["result"]["state"] == "Disabled"
 
 
 def test_scoped_room_token():
@@ -85,16 +95,19 @@ def test_provider_selection_and_failure():
 
 
 @pytest.mark.parametrize("phrase", ["yes", "हाँ", "haan ji"])
-def test_output_uses_only_final(phrase):
+@pytest.mark.parametrize("end_first", [True, False])
+def test_output_uses_only_final(phrase, end_first):
     observed = []
 
     async def run():
         async def stream():
+            final = [(EventType.FINAL_TRANSCRIPT, phrase), (EventType.END_OF_SPEECH, "")]
+            if end_first:
+                final.reverse()
             for typ, text in [
                 (EventType.START_OF_SPEECH, ""),
                 (EventType.INTERIM_TRANSCRIPT, "yes"),
-                (EventType.FINAL_TRANSCRIPT, phrase),
-                (EventType.END_OF_SPEECH, ""),
+                *final,
             ]:
                 yield SimpleNamespace(type=typ, alternatives=[SimpleNamespace(text=text)])
 
@@ -113,3 +126,49 @@ def test_output_uses_only_final(phrase):
 
     asyncio.run(run())
     assert observed == [phrase]
+
+
+def test_operator_connection_lease(monkeypatch):
+    from kahiye import api
+    from kahiye.db import settings
+
+    monkeypatch.setattr(api, "video_token", lambda c, identity: {"identity": identity})
+    with TestClient(app) as client:
+        b = Browser(client)
+        b.send("human help")
+        with sessions().begin() as db:
+            db.get(Call, b.id).voice = True
+
+        def login():
+            token = b.post(
+                "/login", secret=settings().admin_bootstrap_secret.get_secret_value()
+            ).json()["token"]
+            return {"Authorization": "Bearer " + token}
+
+        op, other = login(), login()
+
+        def take(headers):
+            return client.post("/take/" + b.id, headers=headers)
+
+        def report(headers, attempt, status):
+            return client.post(
+                "/media/" + b.id, headers=headers, json=dict(attempt=attempt, status=status)
+            )
+
+        first = take(op).json()
+        assert first["context"]["phase"] == "connecting"
+        assert take(other).status_code == 409
+        assert report(other, first["attempt"], "ready").status_code == 403
+        assert report(op, first["attempt"], "failed").json()["phase"] == "failed"
+        retry = take(other).json()["attempt"]
+        assert report(b.headers, first["attempt"], "ready").status_code == 409
+        assert report(other, retry, "ready").json()["phase"] == "connecting"
+        assert report(b.headers, retry, "ready").json()["phase"] == "connected"
+        assert report(b.headers, retry, "waiting").json()["phase"] == "connecting"
+        with sessions().begin() as db:
+            call = db.get(Call, b.id)
+            call.context = {**call.context, "deadline": 0}
+        api.clean()
+        assert b.get("/state").json()["phase"] == "failed"
+        assert take(op).status_code == 200
+        b.send(kind="end")

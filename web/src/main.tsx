@@ -21,7 +21,10 @@ import {
 import type { Room } from "livekit-client";
 import { Operator } from "./operator";
 import {
+  base,
   audioTiming,
+  resumeSound,
+  useMediaReports,
   connect,
   request,
   message,
@@ -75,7 +78,9 @@ function Caller() {
   const [alias, setAlias] = useState("Demo 001");
   const [inbox, setInbox] = useState("");
   const [muted, setMuted] = useState(false);
-  const [operatorAudio, setOperatorAudio] = useState(false);
+  const [mediaRoom, setMediaRoom] = useState<Room>();
+  const [invalidated, setInvalidated] = useState<string>();
+  useMediaReports(mediaRoom, call?.interaction, call?.token, state?.attempt);
   const [show, setShow] = useState(true);
   const room = useRef<Room | null>(null);
   const timing = useRef<ReturnType<typeof audioTiming> | null>(null);
@@ -83,7 +88,8 @@ function Caller() {
   const seen = useRef(-1);
   const session = useRef<Call | undefined>(undefined);
   const voice = !!call?.media;
-  const pending = state?.proposal;
+  const pending =
+    state?.proposal?.id === invalidated ? undefined : state?.proposal;
   const receipt = state?.result;
   const bot = !state || state.phase === "bot";
   const verified = state?.verified;
@@ -93,7 +99,11 @@ function Caller() {
     request<Ready>("/ready")
       .then(setStatus)
       .catch(() =>
-        setError("Can't reach Kahiye. Check the API connection and reload."),
+        setError(
+          base
+            ? "Can't reach Kahiye. Check the API connection and reload."
+            : "Preview only. The hosted banking API is not connected yet.",
+        ),
       );
   }, []);
   useEffect(() => {
@@ -103,6 +113,7 @@ function Caller() {
   function append(reply: Reply) {
     if (!reply.speech?.length || reply.version <= seen.current) return;
     seen.current = reply.version;
+    if (reply.degraded) setError(reply.degraded);
     setLines((list) => [
       ...list,
       { body: reply.speech.join(" "), sources: reply.citations },
@@ -145,19 +156,43 @@ function Caller() {
     });
     session.current = c;
     setCall(c);
-    await refresh(c);
+    const initial = await refresh(c);
     if (c.media) {
       timing.current = audioTiming((key, ms) => {
         void request<State>("/state", c.token)
           .then((s) => sendEvent(c, s, "metrics", "", { [key]: ms }))
           .catch(() => {});
       });
-      room.current = await connect(
-        c.media,
-        setError,
-        timing.current.attach,
-        setOperatorAudio,
-      );
+      try {
+        room.current = await connect(
+          c.media,
+          (s) => {
+            if (session.current === c) setError(s);
+          },
+          timing.current.attach,
+          () => {
+            if (session.current !== c) return;
+            void refresh(c)
+              .then((s) => {
+                if (s.phase !== "bot") return;
+                if (s.proposal) setInvalidated(s.proposal.id);
+                return sendEvent(c, s, "invalidate");
+              })
+              .catch(() =>
+                setError("Connection interrupted. End and restart the call."),
+              );
+          },
+        );
+        setMediaRoom(room.current);
+      } catch (e) {
+        session.current = undefined;
+        timing.current.close();
+        timing.current = null;
+        setCall(undefined);
+        setState(undefined);
+        await sendEvent(c, initial, "end").catch(() => {});
+        throw e;
+      }
     }
     return c;
   }
@@ -226,7 +261,8 @@ function Caller() {
     setLines([]);
     setInput("");
     setMuted(false);
-    setOperatorAudio(false);
+    setMediaRoom(undefined);
+    setInvalidated(undefined);
     setError("");
     seen.current = -1;
     if (call && state) await sendEvent(call, state, "end");
@@ -304,7 +340,13 @@ function Caller() {
         <div role="alert">
           {error}{" "}
           {voice && (
-            <button onClick={() => room.current?.startAudio()}>
+            <button
+              onClick={() =>
+                run(async () => {
+                  if (room.current) await resumeSound(room.current);
+                })
+              }
+            >
               Enable sound
             </button>
           )}
@@ -322,11 +364,15 @@ function Caller() {
                       ? "Muted"
                       : "Voice call"
                     : "Text session"
-                  : "Ready for a question"}
+                  : status?.imported
+                    ? "Ready for a question"
+                    : "Service unavailable"}
               </span>
               <h2>
                 {voice
-                  ? "Listening…"
+                  ? bot
+                    ? "Listening…"
+                    : "Support request"
                   : call
                     ? "Chat with Kahiye"
                     : "Talk to Kahiye"}
@@ -356,7 +402,7 @@ function Caller() {
                   </>
                 ) : (
                   <button
-                    disabled={busy}
+                    disabled={busy || !status?.live}
                     className="start"
                     onClick={() =>
                       run(async () => {
@@ -396,7 +442,9 @@ function Caller() {
                   status.worker?.path +
                   " · " +
                   status.worker?.model
-                : "Voice offline · Text available"}
+                : status?.imported
+                  ? "Voice offline · Text available"
+                  : "Waiting for service"}
             </span>
             <button onClick={() => setShow(!show)}>
               <MessageSquare />
@@ -418,7 +466,7 @@ function Caller() {
                     {topics.map((t) => (
                       <button
                         key={t}
-                        disabled={busy}
+                        disabled={busy || !status?.imported}
                         onClick={() => run(() => send(t))}
                       >
                         {t}
@@ -453,12 +501,14 @@ function Caller() {
           {!bot ? (
             <p className="notice">
               {state?.phase === "operator"
-                ? voice
-                  ? operatorAudio
-                    ? "Operator audio connected."
-                    : "Operator accepted. Waiting for audio."
-                  : "Operator accepted this text simulation."
-                : "In the simulated support queue. No operator has joined yet."}
+                ? "Operator accepted this text simulation."
+                : state?.phase === "connecting"
+                  ? "Operator accepted. Connecting audio…"
+                  : state?.phase === "connected"
+                    ? "Media connected. Check that you can hear each other."
+                    : state?.phase === "failed"
+                      ? "Audio connection failed. Back in the support queue."
+                      : "In the simulated support queue. No operator has joined yet."}
             </p>
           ) : voice ? (
             <p className="notice">
@@ -481,7 +531,7 @@ function Caller() {
                 onChange={(e) => setInput(e.target.value)}
               />
               <button
-                disabled={busy || !input.trim()}
+                disabled={busy || !input.trim() || !status?.imported}
                 aria-label="Send"
                 className="primary"
               >
@@ -568,6 +618,19 @@ function Caller() {
             {pending ? (
               <>
                 <p>{pending.summary}</p>
+                {voice && !pending.checkpoint && (
+                  <button
+                    disabled={busy}
+                    onClick={() =>
+                      run(async () => {
+                        if (document.visibilityState === "visible")
+                          await sendEvent(call!, state!, "present");
+                      })
+                    }
+                  >
+                    I reviewed this change
+                  </button>
+                )}
                 <div className="controls">
                   <button
                     className="primary"
@@ -597,7 +660,11 @@ function Caller() {
               </article>
             )}
           </section>
-          <button className="help" disabled={!bot || busy} onClick={help}>
+          <button
+            className="help"
+            disabled={!bot || busy || !status?.imported}
+            onClick={help}
+          >
             <Headphones />
             Ask for human help
             <ArrowUpRight />
@@ -606,7 +673,11 @@ function Caller() {
       </div>
       <footer>
         Simulated banking and verification ·{" "}
-        {status?.official ? "Organizer data" : "Independent fixtures"}
+        {!status?.imported
+          ? "Data unavailable"
+          : status.official
+            ? "Organizer data"
+            : "Independent fixtures"}
       </footer>
     </main>
   );

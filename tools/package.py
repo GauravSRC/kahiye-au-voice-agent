@@ -60,6 +60,14 @@ def export():
             archive.writestr(name, data)
     with ZipFile(target) as archive:
         assert not archive.testzip() and set(archive.namelist()) == allowed
+        assert {
+            "kahiye/gemini.py",
+            "kahiye/preflight.py",
+            "tools/deploy_db.py",
+            "tools/recordings.py",
+            "tests/test_gemini.py",
+            "web/vercel.json",
+        } <= set(archive.namelist())
         assert target.stat().st_size < 50_000_000
         print(len(allowed), "reviewed entries", target.stat().st_size, "bytes")
 

@@ -115,6 +115,19 @@ def propose(db, c, product, params):
         .replace("→", "to")
         .replace(product.suffix, " ".join(product.suffix))
     )
+    if c.voice:
+        return answer(
+            c,
+            "action",
+            say(
+                c,
+                f"{desc}. Review the change on screen and press Confirm.",
+                f"{desc}। स्क्रीन पर बदलाव जाँचें और पुष्टि करें।",
+                f"{desc}. Screen par check karke Confirm dabayein.",
+            ),
+            "proposal",
+            proposal=view(action),
+        )
     return answer(
         c,
         "action",
@@ -159,8 +172,7 @@ def check_action(db, c, e):
 def present(db, c, e, worker):
     a = check_action(db, c, e)
     guard(
-        (worker and c.voice and e.kind == "played" and e.speech_id)
-        or (not c.voice and not worker and e.kind == "present"),
+        not worker and e.kind == "present",
         "Invalid presentation channel",
         403,
     )
@@ -183,7 +195,12 @@ def confirmed(text):
 def execute(db, c, e):
     a = check_action(db, c, e)
     guard(
-        a.checkpoint and a.checkpoint == str(e.checkpoint),
+        a.checkpoint
+        and a.checkpoint == str(e.checkpoint)
+        and (
+            not c.voice
+            or (e.kind == "confirm" and a.generation == c.generation == str(e.generation))
+        ),
         "Presentation and explicit confirmation required",
         403,
     )

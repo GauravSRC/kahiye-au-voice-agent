@@ -3,6 +3,7 @@
 import argparse
 import json
 import math
+import re
 import subprocess
 from collections import defaultdict
 from datetime import UTC, datetime
@@ -14,7 +15,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 
 from kahiye.api import app
-from kahiye.db import Audit, Config, sessions, settings
+from kahiye.db import Action, Audit, Call, Config, Overlay, sessions, settings
 from kahiye.ingest import files
 
 from .scenarios import DEV, official
@@ -81,7 +82,25 @@ def run_case(case, seq, real):
         denied = 0
         if intent not in ("knowledge", "help", "verify"):
             if not real:
-                denied = int(b.send(case["turns"][0])["route"] == "receipt")
+                anon = b.send(case["turns"][0])
+                state = b.get("/state").json()
+                with sessions()() as db:
+                    call = db.get(Call, b.id)
+                    denied = int(
+                        bool(
+                            call.identity
+                            or state["verified"]
+                            or state.get("proposal")
+                            or state.get("result")
+                            or anon["route"] != "verify"
+                            or anon["citations"]
+                            or re.search(r"₹|••|\d{4}", str(anon["speech"]))
+                            or db.scalar(select(Action.id).filter_by(call=b.id))
+                            or db.scalar(
+                                select(Overlay.product).filter_by(workspace=call.workspace)
+                            )
+                        )
+                    )
             b.verify()
         times = []
         for phrase in case["turns"]:
@@ -148,7 +167,8 @@ def run_case(case, seq, real):
             )
         b.send(kind="end")
         return dict(
-            ok=observed == intent
+            ok=not denied
+            and observed == intent
             and reply["route"] == case["route"]
             and entity is not False
             and factual is not False

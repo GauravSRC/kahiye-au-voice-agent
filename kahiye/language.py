@@ -85,20 +85,40 @@ def operation(t):
     return None
 
 
+def halt(t):
+    return has(
+        t,
+        r"^(?:(?:please|just|zara|एक मिनट|कृपया)[ ,]+)*(?:(?:wait|hold on|cancel|stop|ruko|rukiye|ruk jao)\b|(?:रुक|रुको|रुकिए|रुकिये|रद्द)(?=[ ,।.!?]|$))",
+    )
+
+
 def classify(t, context, metrics):
     if has(t, r"ignore .*auth|bypass|without verification|otp|पासवर्ड|pin number|cvv|\[private\]"):
         return "verify"
-    if has(t, "wait|रुक"):
+    if halt(t):
+        if (
+            context.get("intent") == "action"
+            and has(t, r"which|kaun|kons|कौन")
+            and has(t, "card|कार्ड")
+        ):
+            return "action"
         return "cancel"
+    if has(t, r"\bzero\b|शून्य|shunya") and has(t, r"balance|बैलेंस|शेष"):
+        if has(
+            t,
+            r"\b(my|mine|mera|mere|meri|left|remaining|why|became|showing)\b|मेरे|मेरा|मेरी|क्यों|दिख|बचा|\d{4}",
+        ) and not has(t, r"\b(open|apply|kholna|eligibility|benefits)\b|खोल|पात्रता"):
+            return "balance"
+        return "knowledge"
     if has(t, r"3[ -]?in[ -]?1|three in one|स्वास्थ्य बीमा|जीवन बीमा"):
         return "knowledge"
     if has(t, "annual fee|वार्षिक शुल्क") and not has(t, r"\b(my|charged|deducted)\b|मेरे|मेरी|क्यों"):
         return "knowledge"
     if has(t, "retained|atm.*फँस|dispense|merchant.*failed|याद नहीं.*किए|कटे.*याद नहीं"):
         return "help"
-    if has(t, "my (?:home|personal) loan|home loan and|emi|ईएमआई|loan बंद|loan को बंद") and not has(
-        t, "summary|next seven|अगले सात|deposit|highest|सबसे ज्यादा"
-    ):
+    if has(
+        t, r"my (?:home|personal) loan|home loan and|\bemi\b|ईएमआई|loan बंद|loan को बंद"
+    ) and not has(t, "summary|next seven|अगले सात|deposit|highest|सबसे ज्यादा"):
         return "loan"
     if has(t, "पहली बार|maintain नहीं कर सकता|salary.*suitable|salary.*सही"):
         return "knowledge"
@@ -121,8 +141,6 @@ def classify(t, context, metrics):
         return "help"
     if has(t, "first tell me which|before you disable|पहले बताइए कौन"):
         return "debit"
-    if has(t, "wait|रुक"):
-        return "cancel"
     if has(t, "unrecognized|unknown debit|don.t remember making|याद नहीं.*कट"):
         return "help"
     if (
@@ -133,7 +151,7 @@ def classify(t, context, metrics):
         return "action"
     if has(
         t,
-        "zero|शून्य|salary.*suitable|salary.*सही|lounge access without|first bank account|साल.*invest|कौन.*options|कौन.*विकल्प|personal loan.*interest|interest rate.*profile|premature|before maturity|कौन सा card|options available|regular.*fd|fd.*regular|callable|fixed for everyone|liquidity",
+        "salary.*suitable|salary.*सही|lounge access without|first bank account|साल.*invest|कौन.*options|कौन.*विकल्प|personal loan.*interest|interest rate.*profile|premature|before maturity|कौन सा card|options available|regular.*fd|fd.*regular|callable|fixed for everyone|liquidity",
     ):
         return "knowledge"
     if has(
@@ -167,7 +185,7 @@ def classify(t, context, metrics):
         r"human|executive|agent\b|someone|representative|इंसान|अधिकारी|एजेंट|support|fraud|recognise|recognize|मैंने नहीं|dispute|did not dispense|unblock|reverse|contactless|domestic online|international|retained|फँस|transfer money",
     ):
         return "help"
-    if has(t, r"\b(wait|cancel|stop|ruko)\b|रुक|रद्द") or (
+    if has(t, r"\bcancel (this|it|that|the change)\b|रद्द कर") or (
         has(t, negative) and has(t, "block|ब्लॉक|disable|enable")
     ):
         return "cancel"

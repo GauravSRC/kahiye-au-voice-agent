@@ -5,7 +5,7 @@ from langgraph.graph import END, START, StateGraph
 
 from .bank import clarify, read
 from .knowledge import lookup
-from .language import card_type, classify, has, language
+from .language import card_type, classify, halt, has, language
 from .policy import answer, check_action, confirmed, discard, execute, guard, say
 
 
@@ -84,7 +84,7 @@ def respond(db, c, t, metrics):
         and not has(t, "block|card|कार्ड|balance|loan|help|agent")
     ):
         t = c.context["ask"] + " " + t
-    elif c.context.get("ask") and not has(t, "wait|cancel|help|agent|human|रुक"):
+    elif c.context.get("ask") and not halt(t) and not has(t, "help|agent|human"):
         if re.fullmatch(
             r"(?:the |only |मेरे )?(?:debit|credit|डेबिट|क्रेडिट|temporary|permanent|अस्थायी|स्थायी|salary|regular|senior|\d{4})(?: card| one| वाला| only)?[.!। ]*",
             t,
@@ -130,6 +130,8 @@ def respond(db, c, t, metrics):
     elif route == "knowledge":
         reply = lookup(db, c, t, metrics)
     elif route == "bank":
+        if intent == "action" and halt(t):
+            t = "block card"
         reply = read(db, c, t, intent)
     else:
         reply = clarify(

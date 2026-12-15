@@ -3,8 +3,9 @@ services:
     name: kahiye-api
     runtime: docker
     dockerfilePath: ./Dockerfile
-    plan: starter
-    autoDeploy: false
+    plan: free
+    autoDeployTrigger: "off"
+    region: singapore
     healthCheckPath: /health
     envVars:
       - key: APP_MODE
@@ -12,7 +13,7 @@ services:
       - key: DATABASE_URL
         sync: false
       - key: SESSION_SIGNING_SECRET
-        generateValue: true
+        sync: false
       - key: ADMIN_BOOTSTRAP_SECRET
         sync: false
       - key: ALLOWED_ORIGINS
@@ -25,6 +26,8 @@ services:
         value: gemini-embedding-2
       - key: EMBEDDING_DIMENSION
         value: "768"
+      - key: AGENT_NAME
+        value: kahiye
       - key: INTERNAL_AGENT_SECRET
         sync: false
       - key: LIVEKIT_API_KEY
@@ -37,13 +40,28 @@ services:
     name: kahiye-voice
     runtime: docker
     dockerfilePath: ./Dockerfile.worker
-    plan: starter
-    autoDeploy: false
+    # Paid compute. Exclude this service until the user approves the displayed price.
+    plan: 0.5c-512mb
+    maxShutdownDelaySeconds: 45
+    autoDeployTrigger: "off"
+    region: singapore
     envVars:
       - key: API_BASE_URL
         sync: false
+      - key: SARVAM_STT_API
+        value: realtime
+      - key: SARVAM_STT_MODEL
+        value: saaras:v4
+      - key: SARVAM_STT_MODE
+        value: transcribe
+      - key: SARVAM_TTS_MODEL
+        value: bulbul:v3
+      - key: SARVAM_TTS_SPEAKER
+        value: shubh
       - key: SARVAM_API_KEY
         sync: false
+      - key: AGENT_NAME
+        value: kahiye
       - key: INTERNAL_AGENT_SECRET
         sync: false
       - key: LIVEKIT_API_KEY

@@ -2,7 +2,7 @@
 
 ## Development machine
 
-Tested on Windows PowerShell 5.1 with Python 3.12.3, uv 0.8.12, Node 22.14.0, npm 10.9.2 and PostgreSQL 16 through Docker Desktop. Use the lockfiles. The browser SDK is pinned to 2.17.2 for Node 22.14. npm flags possible Chrome 160+ media issues. Test a compatible browser or upgrade Node and the SDK together and repeat media checks. Linux users can replace `.venv\Scripts\` with `.venv/bin/`, `py -3.12` with `python3.12` and `npm.cmd` with `npm`.
+Tested on Windows PowerShell 5.1 with Python 3.12.3, uv 0.8.12, Node 22.22.0, npm 10.9.2 and PostgreSQL 16 through Docker Desktop. Use the lockfiles. The browser uses livekit-client 2.26.3. Version 2.17.2 has an npm deprecation for Chrome 160+ media subscriptions. The updated dependency requires Node 22.22 or later. Linux users can replace `.venv\Scripts\` with `.venv/bin/`, `py -3.12` with `python3.12` and `npm.cmd` with `npm`.
 
 Run README setup first. The setup module reads [.env.example](../.env.example) and uses Python secrets.token_urlsafe for independent database, signing, operator and worker credentials. It refuses existing files. Use a private editor, keep values out of chat, terminals, screenshots and commits. Inspect system environment variable **names** for overrides before switching projects. Process variables take precedence over dotenv. Keep the API and worker on separate services. Give the worker only the keys listed for it. Never source the API environment into its process.
 
@@ -35,13 +35,43 @@ For live data, select APP_MODE=live in the import process. Run the official comm
 
 Visit [readiness](http://127.0.0.1:8000/ready) to check import, mode, provider configuration and the recent worker registration heartbeat. /health checks HTTP liveness. A green readiness response checks configuration, not account entitlement. Select Start call from localhost or HTTPS and allow microphone and audio. End and reconnect after provider disconnects. Use the operator desk in a separate browser profile. Enter ADMIN_BOOTSTRAP_SECRET from the API's private settings in the sign-in form. This prototype has one manually provisioned operator credential. Tokens are scoped to individual logins. Rotate the private value and signing key to revoke access.
 
-## Deployment, in order
+## Hosted release
 
-1. Use GitHub to review the remote repository and proposed public files. Publish the reviewed branch and check anonymous access. Keep the organizer directory local. There is no dependency on AU AWS access.
-2. Create a [Supabase](https://supabase.com/dashboard) PostgreSQL project. In Connect → Session pooler copy the exact host, port, database and username for the persistent IPv4 backend. Percent-encode the database password. Change the URL scheme to postgresql+psycopg and enable TLS with sslmode=require or verify-full and the dashboard CA. Use a private server role with schema creation privileges for migration, then a runtime role with USAGE on kahiye, SELECT on its tables, INSERT on audit and USAGE on sequences, SELECT/INSERT/UPDATE on interaction, proposal and settings, plus SELECT/INSERT/UPDATE/DELETE on overlay. Keep the schema outside exposed API schemas. Revoke anonymous and authenticated application role access. Never grant the runtime role UPDATE, DELETE or TRUNCATE on audit or baseline data. The app uses four pooled sessions plus two overflow. [Connection guide](https://supabase.com/docs/guides/database/connecting-to-postgres)
-3. From a private migration environment with the target DATABASE_URL in .env, run the README migration and intended live import once. Restore local configuration after provisioning. Use the same model IDs on import and API hosts. Avoid running test suites against this database.
-4. Create a [Vercel](https://vercel.com/) project rooted at web for the reviewed GitHub branch. Note the assigned HTTPS origin. Set VITE_API_BASE_URL to the final Render API origin and redeploy after creating the API. The browser bundles every VITE_ value. Only this public URL is required.
-5. Create a [Render](https://dashboard.render.com/) Blueprint with render.yaml. Review paid starter plans before accepting. Supply API secrets through Render Environment including the runtime DATABASE_URL, administrator key and exact ALLOWED_ORIGINS without trailing slash. Set the worker API_BASE_URL to the Render API HTTPS origin. Use matching internal and LiveKit credentials. Keep defaults for absent optional settings. Select regions near the database and callers. Deploy the API, worker, then rebuild Vercel. Worker registration is outbound. Free web instances can sleep and cold-start. Background workers need paid compute. No local speech models are loaded. The Windows adapter construction check used about 159 MiB RSS in one Python process. Measure the parent, active jobs and actual calls before sizing. [Workers](https://render.com/docs/background-workers) · [Free service limits](https://render.com/docs/free)
-6. Check /ready. Run all four walkthroughs with actual microphones in two browsers. Test interruption, autoplay, cross-origin bearer requests, disconnect cleanup and the operator joining the intended room. Record regions and latency before advertising a demo URL. Audio travels via LiveKit. No hosted region has been verified here.
+Use a dedicated free Supabase project, the existing Kahiye Vercel project and a free Render web service. The separate Render background worker is paid. The full Blueprint includes that worker. Do not apply it on a free-only budget. The public React preview disables its service controls if the API origin was omitted at build time.
 
-Future AU sandbox portability would use the same two containers, a private PostgreSQL service and sandbox-provided secrets after approval.
+### Database and private keys
+
+1. In [Supabase](https://supabase.com/dashboard) select New project on Free. Check slot availability before creating `kahiye-au-voice-agent`. Use Singapore or Mumbai. Record the project reference from Project Settings → General. Under Data API settings confirm exposed schemas exclude `kahiye`. Do not pause another project to free a slot.
+2. In Connect → Session pooler → URI copy the template with its real host, role and port 5432 to `SUPABASE_SESSION_URI` in the ignored root `.env.deploy`. Put the raw password in `SUPABASE_DB_PASSWORD` in that file. Use dotenv quoting. Keep the normal `.env` pointed at localhost. The [persistent IPv4 connection](https://supabase.com/docs/guides/database/connecting-to-postgres) uses SQLAlchemy postgresql+psycopg, encoded credentials and sslmode=require.
+3. In a dedicated PowerShell window, run these commands in order. First stage the approved organizer records in local PostgreSQL. Supply the actual project reference when prompted. The lexical stage permits a private copy while Gemini indexing is in progress. It does not activate incomplete data on Supabase.
+
+```powershell
+$ref = Read-Host 'Dedicated Supabase project reference'
+$env:APP_MODE = 'fixture'
+.\.venv\Scripts\python -m kahiye.ingest --official --stage-only
+.\.venv\Scripts\python -m tools.deploy_db --project-ref $ref --stage-lexical
+$env:APP_MODE = 'live'
+.\.venv\Scripts\python -m kahiye.ingest --official --stage-only --batch-size 48 --interval 32
+if ($LASTEXITCODE -eq 0) {
+    .\.venv\Scripts\python -m tools.deploy_db --project-ref $ref
+}
+```
+
+On a quota stop keep the volume and repeat the live commands after the provider reset. The script migrates with a scoped Alembic connection and copies only the selected customer, product, entry and chunk rows. It verifies source hashes, row values, dimensions and norms before switching the selected index in one transaction. Runtime credentials are generated privately. Use the resulting DATABASE_URL from `.env.runtime` only on the API. Neither file belongs in Git, Vercel or an image. To rehearse locally create the empty database `kahiye_rehearsal` on the local Compose server and use `--project-ref local-rehearsal --stage-lexical`. This special local target selects the organizer data for offline tests.
+
+The runtime role has schema usage, read access to source tables, select/insert on audit and sequence usage, select/insert/update on interaction and proposal, and those permissions plus delete on overlay for expiry. Settings policies restrict reads to active and worker and writes to worker. The API uses a four-connection pool with two overflow slots. Migration credentials never enter Render. Do not run fixture tests on hosted data.
+
+### Service settings
+
+| Destination | Values |
+|---|---|
+| Render web | APP_MODE=live, DATABASE_URL from .env.runtime, GEMINI_API_KEY from the API .env, GEMINI_MODEL=gemini-3.5-flash-lite, EMBEDDING_MODEL=gemini-embedding-2, EMBEDDING_DIMENSION=768 |
+| Render web only | SESSION_SIGNING_SECRET and ADMIN_BOOTSTRAP_SECRET from the private API settings. ALLOWED_ORIGINS=https://kahiye-au-voice-agent.vercel.app without a trailing slash |
+| Render web and worker | Identical INTERNAL_AGENT_SECRET from the private settings, LIVEKIT_URL, LIVEKIT_API_KEY and LIVEKIT_API_SECRET from the selected LiveKit Cloud project, AGENT_NAME=kahiye |
+| Render worker only | API_BASE_URL from the deployed web service HTTPS origin. SARVAM_API_KEY from .env.worker, SARVAM_STT_API=realtime, SARVAM_STT_MODEL=saaras:v4, SARVAM_STT_MODE=transcribe, SARVAM_TTS_MODEL=bulbul:v3 and SARVAM_TTS_SPEAKER=shubh |
+| Vercel production | Only VITE_API_BASE_URL with the same real HTTPS API origin |
+
+1. In [Render](https://dashboard.render.com/) → Account Settings → API Keys, create a workspace key with access to manage the intended services and settings. Store it as RENDER_API_KEY only in `.env.deploy`. For the free API choose New → Web Service, connect the public GitHub repository, main, root Dockerfile, Singapore, Free, Auto-Deploy Off, health path /health. Enter the values above in Environment. Deploy manually. The API binds to 0.0.0.0 and PORT. The [free instance](https://render.com/docs/free) sleeps after 15 idle minutes. Allow a cold start, then check /ready for the active dataset. Use private migration commands above instead of hosted shell or pre-deploy steps.
+2. After spending approval only, choose New → Background Worker for the same main revision and Dockerfile.worker. Review [prices](https://render.com/pricing) and measure memory before accepting a size. The Blueprint describes one 0.5 CPU / 512 MB instance at USD 7/month. Memory headroom is uncertain. The app limits simultaneous voice sessions to one. No paid resources were authorized. Watch registration, job dispatch, disconnect cleanup, SIGTERM and restart. A live heartbeat proves only recent registration. Media rooms remain on LiveKit Cloud.
+3. In [Vercel](https://vercel.com/dashboard) open the Kahiye project → Settings → Build and Deployment. Root Directory is web, framework Vite, install npm ci, build npm run build, output dist. Add the production environment value above and deploy the tested revision again. Check /operator navigation and reload in an anonymous profile. The frontend should load without Vercel authentication. The operator still needs the separate private login. Check the exact origin on preflight and bearer requests. Never link the repository root with local secrets for an unfiltered upload.
+4. For each release select Render → Manual Deploy → Deploy a specific commit on each service. Rebuild production on Vercel and compare its deployment metadata and both Render commits with main. Stop only this project's local services. Repeat the four scripts and restart the API to check persisted state. No hosted journey passes until these tests succeed.

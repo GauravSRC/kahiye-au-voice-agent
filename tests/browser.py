@@ -118,6 +118,9 @@ def run():
                 page.close()
                 video.save_as(folder / "Kahiye-text-demo.webm")
                 video.delete()
+            op.close()
+            if not recording:
+                page.close()
             browser.close()
             print("PASS: two browser contexts, text mode")
     finally:

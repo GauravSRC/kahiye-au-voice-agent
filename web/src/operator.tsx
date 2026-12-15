@@ -1,7 +1,15 @@
 import { useState, useEffect, useRef } from "react";
 import { Headphones, LogIn, PhoneOff } from "lucide-react";
-import type { Room } from "livekit-client";
-import { connect, request, message, type Media } from "./transport";
+import { type Room, RoomEvent } from "livekit-client";
+import {
+  base,
+  connect,
+  request,
+  message,
+  resumeSound,
+  useMediaReports,
+  type Media,
+} from "./transport";
 
 type Entry = {
   id: string;
@@ -30,6 +38,9 @@ export function Operator() {
   const [active, setActive] = useState<Entry>();
   const [events, setEvents] = useState<Audit[]>([]);
   const room = useRef<Room | null>(null);
+  const [media, setMedia] = useState<{ room: Room; attempt: string }>();
+  const [taking, setTaking] = useState(false);
+  useMediaReports(media?.room, active?.id, token, media?.attempt, true);
   async function login(form: HTMLFormElement) {
     const secret = String(new FormData(form).get("secret"));
     form.reset();
@@ -49,6 +60,22 @@ export function Operator() {
       try {
         const result = await request<Entry[]>("/queue", token);
         if (mounted) setQueue(result);
+        if (
+          active?.voice &&
+          mounted &&
+          !result.some(
+            (c) =>
+              c.id === active.id &&
+              ["connecting", "connected"].includes(c.phase),
+          )
+        ) {
+          setMedia(undefined);
+          setActive(undefined);
+          setEvents([]);
+          await room.current?.disconnect();
+          room.current = null;
+          return;
+        }
         if (active) {
           const log = await request<Audit[]>("/timeline/" + active.id, token);
           if (mounted) setEvents(log);
@@ -66,19 +93,42 @@ export function Operator() {
     };
   }, [active, token]);
   async function take(id: string) {
+    if (taking || media) return;
+    setTaking(true);
+    let attempt: string | undefined;
     try {
-      await room.current?.disconnect();
-      const data = await request<{ media?: Media; context: Entry }>(
-        "/take/" + id,
-        token,
-        {},
-      );
-      setActive(data.context);
+      const data = await request<{
+        media?: Media;
+        context: Entry;
+        attempt?: string;
+      }>("/take/" + id, token, {});
+      attempt = data.attempt;
       setError("");
       setEvents([]);
-      if (data.media) room.current = await connect(data.media, setError);
+      if (data.media && attempt) {
+        const current = attempt;
+        room.current = await connect(data.media, setError);
+        room.current.once(RoomEvent.Disconnected, () => {
+          void request("/media/" + id, token, {
+            attempt: current,
+            status: "failed",
+          }).catch(() => {});
+          setMedia(undefined);
+          setActive(undefined);
+          setEvents([]);
+        });
+        setMedia({ room: room.current, attempt });
+      }
+      setActive(data.context);
     } catch (e) {
+      if (attempt)
+        await request("/media/" + id, token, {
+          attempt,
+          status: "failed",
+        }).catch(() => {});
       setError(message(e));
+    } finally {
+      setTaking(false);
     }
   }
   const timings = events
@@ -90,7 +140,14 @@ export function Operator() {
       {error && (
         <div role="alert">
           {error}{" "}
-          <button onClick={() => room.current?.startAudio()}>
+          <button
+            onClick={() => {
+              if (room.current)
+                void resumeSound(room.current)
+                  .then(() => setError(""))
+                  .catch((e) => setError(message(e)));
+            }}
+          >
             Enable sound
           </button>
         </div>
@@ -103,15 +160,26 @@ export function Operator() {
             void login(e.currentTarget);
           }}
         >
+          {!base && (
+            <p role="alert">
+              Preview only. Operator sign-in requires the hosted API.
+            </p>
+          )}
           <h2>
             <Headphones />
             Operator sign in
           </h2>
           <label>
             Private access key
-            <input required name="secret" type="password" autoComplete="off" />
+            <input
+              disabled={!base}
+              required
+              name="secret"
+              type="password"
+              autoComplete="off"
+            />
           </label>
-          <button className="primary">
+          <button className="primary" disabled={!base}>
             <LogIn />
             Sign in
           </button>
@@ -130,8 +198,22 @@ export function Operator() {
                 <small>
                   {c.verified ? "Verified" : "Unverified"} · {c.id.slice(0, 8)}
                 </small>
-                <button className="primary" onClick={() => take(c.id)}>
-                  {c.phase === "operator" ? "Rejoin" : "Accept"}
+                <button
+                  className="primary"
+                  disabled={
+                    taking ||
+                    !!media ||
+                    ["connecting", "connected"].includes(c.phase)
+                  }
+                  onClick={() => take(c.id)}
+                >
+                  {c.phase === "connected"
+                    ? "Media connected"
+                    : c.phase === "connecting"
+                      ? "Connecting…"
+                      : c.phase === "operator" || c.phase === "failed"
+                        ? "Rejoin"
+                        : "Accept"}
                 </button>
               </article>
             ))}

@@ -12,6 +12,7 @@ from docx import Document
 from docx.table import Table
 from pydantic import BaseModel
 from sqlalchemy import select, text
+from sqlalchemy.engine import make_url
 
 from .db import Chunk, Config, Customer, sessions, settings
 from .gemini import ProviderError, embed, specification, unit
@@ -156,6 +157,13 @@ def sample():
 
 def ingest(official, *, activate=True, batch_size=64, interval=0):
     cfg = settings()
+    if not official and make_url(cfg.database_url.get_secret_value()).host not in (
+        "localhost",
+        "127.0.0.1",
+        "db",
+        "host.docker.internal",
+    ):
+        raise ValueError("The independent demo requires a local development database")
     sources = files(Path(cfg.resource_dir)) if official else {}
     required = {
         "assetskb",
