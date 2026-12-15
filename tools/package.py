@@ -8,6 +8,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 paths = [
     ".github/workflows/check.yml",
     ".dockerignore",
+    ".vercelignore",
     ".gitignore",
     ".env.example",
     "alembic.ini",

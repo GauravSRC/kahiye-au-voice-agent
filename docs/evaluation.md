@@ -37,7 +37,7 @@ The last command writes private question text in artifacts/official.json. Keep t
 | Organizer routing | 90 source records and 176 language variants. 176/176 intent matches and 167/176 intent plus route matches. English 82/86, Hindi 82/86 and Hinglish 3/4 |
 | Organizer audit | 176/176 recorded intent, verification and route. Neither benchmark observed a backend error |
 | Private data rehearsal | A separate local database copied 100 customers, 457 products, 1,742 entries and 2,484 chunks. Its restricted role served cited answers, an owned read, a verified card block, queue, acceptance, timeline and heartbeat |
-| In-process times | Development run after routing fixes. Fixture 18 samples, p50 59.64 ms and p95 75.44 ms. Organizer 184 samples, p50 65.04 ms and p95 99.86 ms. FastAPI test client including state fetch. Nearest rank. Excludes setup and confirmation |
+| In-process times | Revision 3f14f51. Fixture 18 samples, p50 66.99 ms and p95 82.92 ms. Organizer 184 samples, p50 74.02 ms and p95 129.48 ms. FastAPI test client including state fetch. Nearest rank. Excludes setup and confirmation |
 
 A routing match establishes an intent and route label. Factual checks use known fixture outputs. Queue entry proves routing. The original 11 differences were reviewed with expectations unchanged.
 
@@ -62,6 +62,10 @@ Use the independent fixture from README for these digits. Choose a fresh session
 Run each script in all three languages over localhost and again from the intended hosted origins. Record environment, region, version, provider model IDs, customer corrections and verified outcomes. Interrupt a summary before playback finishes, wait before and after commit, reject autoplay and microphone permission, disconnect STT and try entitlement failure. Preserve discrepancies separately. The worker timestamps synthesis onset and queue clearing with a monotonic clock, correlating the TTS request ID, generation and API event. The STT delay estimate uses the difference between pushed audio position and the provider's final end offset when available. The worker answer estimate starts at the final end event. Browser audio timing uses a level threshold on local and remote tracks sampled at 25 ms. It estimates the audible answer and playback stop, subject to noise and output device latency. Label the first meaningful response by human review. No filler acknowledgments are emitted, so acknowledgment samples are empty. Never sum overlapping clocks. Provider errors and interrupted audio can undercount usage.
 
 Run `.\.venv\Scripts\python -m tools.usage` on the API host with development dependencies. For a usage estimate add `--rates private/rates.json`. Supply ISO date, currency and decimal price **per single unit** for input_tokens, output_tokens, embedding_tokens, stt_s, characters and audio_s. Set unused billing dimensions to zero. The tool multiplies each observed count by its unit rate and sums in one currency. Check actual invoices for rounding, failed calls, partial audio, embedding ingestion, hosting, media, telephony and tax. The rate card is intentionally external.
+
+### Hosted frontend smoke
+
+On 15 December the public caller and /operator routes loaded and reloaded in a signed-out Chrome session at revision 3f14f51. Both showed the unavailable API state. No localhost requests were observed. The deployment supplied nine committed web files. This verifies frontend delivery only. All four hosted banking journeys remain blocked. After connecting the services, repeat the scripts from production, including a two-person microphone test with an audible reply in each direction and an API restart with the same interaction token.
 
 ### Local media and provider checks
 

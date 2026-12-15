@@ -91,7 +91,9 @@ def shot(section, title, name, items):
         6.72,
         7.5,
         0.25,
-        "CHROME  /  LOCAL TEXT SESSION  /  INDEPENDENT FIXTURE",
+        "CHROME  /  VERCEL FRONTEND PREVIEW"
+        if name.startswith("vercel-")
+        else "CHROME  /  LOCAL TEXT SESSION  /  INDEPENDENT FIXTURE",
         10,
         teal,
         True,
@@ -361,6 +363,30 @@ rows(
         ),
     ]
 )
+if (root / "vercel-caller.png").is_file():
+    shot(
+        "Deployment    /    Frontend preview",
+        "What visitors can open today",
+        "vercel-caller",
+        [
+            (
+                "Public routes",
+                "Caller and operator pages loaded without a Vercel account, including on reload.",
+            ),
+            (
+                "Service status",
+                "The preview disables banking controls until the Render API is available.",
+            ),
+            (
+                "Remaining checks",
+                "Connect Supabase and the worker. Repeat all four journeys with two people.",
+            ),
+        ],
+    )
+    label(0.72, 6.68, 4.15, 0.28, "Open the frontend preview", 12, teal, True).runs[
+        0
+    ].hyperlink.address = "https://kahiye-au-voice-agent.vercel.app"
+
 page("Demonstration", "Run Kahiye locally")
 rows(
     [

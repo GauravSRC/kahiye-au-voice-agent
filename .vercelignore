@@ -1,0 +1,2 @@
+# Never upload the repository root. Use python -m tools.web_release.
+**

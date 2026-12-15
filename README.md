@@ -30,7 +30,7 @@ Open [Kahiye](http://localhost:5173). Try “Zero balance account”, get the si
 
 ## Implementation status
 
-The [Vercel caller](https://kahiye-au-voice-agent.vercel.app/) and [operator](https://kahiye-au-voice-agent.vercel.app/operator) addresses are for the frontend preview. The hosted API, database and worker remain blocked. Use the local demo for working banking flows. The operator password stays private.
+The [Vercel caller](https://kahiye-au-voice-agent.vercel.app/) and [operator](https://kahiye-au-voice-agent.vercel.app/operator) addresses are for the frontend preview. Both pages passed anonymous load and reload checks. The hosted API, database and worker remain blocked. Use the local demo for working banking flows. The operator password stays private.
 
 Implemented the shared turn API, server-owned verification, seven read categories, debit channels, temporary and permanent blocking, contextual queue, operator console, source ingestion, and a separate LiveKit worker. Local PostgreSQL, Chrome text journeys and adapter fixtures have been exercised. Live mode uses Gemini for uncertain intents and knowledge retrieval. A hosted release requires separate API, worker and database checks. The official test set exposes gaps in routing and data coverage. See the evaluation guide for measured outcomes.
 
