@@ -68,7 +68,7 @@ def challenge(db, c, alias):
     c.identity = None
     c.verified_until = None
     c.receipt = {}
-    c.context = {"documents": c.context["documents"]}
+    c.context = {"documents": c.context["documents"], "index": c.context.get("index")}
     c.last = {}
     code = f"{secrets.randbelow(1000000):06}"
     nonce = uid()

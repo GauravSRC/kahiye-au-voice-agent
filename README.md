@@ -2,6 +2,8 @@
 
 An AUreka UC3 prototype for English, Hindi and Hinglish banking conversations. The model proposes an interpretation. The API authorizes every protected read, proposal and mutation. All customer records, verification and service changes are simulated.
 
+[Public source](https://github.com/GauravSRC/kahiye-au-voice-agent) ? [Deployment and provider checks](docs/setup.md)
+
 ## Local text demo
 
 From the repository root in PowerShell, use Python 3.12, uv 0.8.12, Node 22.14 with npm 10 and a running Docker Desktop Linux engine. The setup command creates private, random secrets in two ignored local files. Run it once.
@@ -28,7 +30,7 @@ Open [Kahiye](http://localhost:5173). Try “Zero balance account”, get the si
 
 ## Implementation status
 
-Implemented the shared turn API, server-owned verification, seven read categories, debit channels, temporary and permanent blocking, contextual queue, operator console, source ingestion, and a separate LiveKit worker. Local PostgreSQL, Chrome text journeys and adapter fixtures have been exercised. Paid speech, embeddings, model inference, two-party live audio, hosted deployment and submission remain pending. The official test set exposes gaps in routing and data coverage. See the evaluation guide for measured outcomes.
+Implemented the shared turn API, server-owned verification, seven read categories, debit channels, temporary and permanent blocking, contextual queue, operator console, source ingestion, and a separate LiveKit worker. Local PostgreSQL, Chrome text journeys and adapter fixtures have been exercised. Live mode uses Gemini for uncertain intents and knowledge retrieval. A hosted release requires separate API, worker and database checks. The official test set exposes gaps in routing and data coverage. See the evaluation guide for measured outcomes.
 
 - [Architecture and requirements matrix](docs/architecture.md)
 - [Accounts, private data and deployment](docs/setup.md)

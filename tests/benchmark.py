@@ -194,10 +194,15 @@ def measure(real):
         hashes=source["hashes"],
         versions={
             k: version(k)
-            for k in ["openai", "livekit-agents", "livekit-plugins-sarvam", "fastapi", "langgraph"]
+            for k in [
+                "google-genai",
+                "livekit-agents",
+                "livekit-plugins-sarvam",
+                "fastapi",
+                "langgraph",
+            ]
         },
-        planned_model=cfg.openai_model,
-        reasoning=cfg.openai_reasoning_effort,
+        planned_model=cfg.gemini_model,
         embedding=cfg.embedding_model,
         retrieval="lexical",
         voice="NOT RUN",

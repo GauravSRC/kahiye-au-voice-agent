@@ -193,7 +193,7 @@ label(
     5.29,
     11.3,
     0.4,
-    "API only     /     PostgreSQL · Approved sources · Optional OpenAI extraction and embeddings",
+    "API only     /     PostgreSQL · Approved sources · Gemini interpretation and embeddings",
     17,
     navy,
     True,

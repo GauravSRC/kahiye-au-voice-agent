@@ -17,6 +17,7 @@ def summarize(card):
     counts = {k: Decimal(0) for k in units}
     timings = {}
     errors = 0
+    unknown = 0
     with sessions()() as db:
         live_calls = select(Audit.call).where(
             Audit.kind == "opened", Audit.data["voice"].as_boolean()
@@ -25,17 +26,24 @@ def summarize(card):
         for event in db.scalars(query):
             channel = event.data.get("channel")
             m = event.data.get("metrics", {})
+            unknown += m.get("embedding_usage_unknown", 0)
             errors += int(
                 event.kind == "error" or bool(m.get("model_error") or m.get("embedding_error"))
             )
             for key, value in m.items():
                 if key.endswith("_ms"):
-                    domain = "api" if key in ("backend_ms", "first_token_ms") else channel
+                    domain = (
+                        "api" if key in ("backend_ms", "generation_ms", "embedding_ms") else channel
+                    )
                     timings.setdefault(f"{domain}.{key}", []).append(value)
                 if key in units and (channel == "worker" or key.endswith("_tokens")):
                     counts[key] += Decimal(str(value))
     report = dict(
-        usage=counts, errors=errors, latency={k: stats(v) for k, v in timings.items()}, cost=None
+        usage=counts,
+        unmetered_embeddings=unknown,
+        errors=errors,
+        latency={k: stats(v) for k, v in timings.items()},
+        cost=None,
     )
     if card:
         rates = json.loads(Path(card).read_text())
@@ -43,7 +51,7 @@ def summarize(card):
         report.update(
             rate_date=rates["date"],
             currency=rates["currency"],
-            cost=sum(counts[k] * Decimal(str(rates[k])) for k in units),
+            observed_cost_only=sum(counts[k] * Decimal(str(rates[k])) for k in units),
         )
     print(json.dumps(report, indent=2, default=str))
 

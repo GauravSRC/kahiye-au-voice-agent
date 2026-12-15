@@ -39,7 +39,7 @@ The last command writes private question text in artifacts/official.json. Keep t
 | Organizer audit | Turn, intent, verification and route present in 176/176 cases. Neither benchmark observed a backend error |
 | Organizer acceptance | The private smoke test exercised joined accounts, owned read, cited BSBDA and Royale eligibility, PDF regular and senior rates, distinct base and plus annual fees, personal loan charges, insurance, mutual funds, 3-in-1 accounts, temporary debit block and queue |
 | In-process elapsed time | Revision d355855. Fixture 18 samples p50 22.75 ms and p95 105.86 ms. Organizer 184 samples p50 23.95 ms and p95 42.00 ms. Local FastAPI test client including a state fetch, nearest rank, exclude setup and confirmation steps |
-| Provider services and deployment | NOT RUN. Sarvam and OpenAI keys absent. No hosted media, live human transfer, ASR accuracy, perceived latency, voice quality or paid cost measurements |
+| Provider services and deployment | NOT RUN. No provider checks in this baseline. No hosted media, live human transfer, ASR accuracy, perceived latency, voice quality or paid cost measurements |
 
 With Demo 001 the unresolved route differences concern ambiguous account or card selection, absent example suffixes and a wait event that cancels a pending request. The language-level breakdown and discrepant IDs are in artifacts/official.md. A route match checks the final intent and route label. It cannot establish the factual accuracy of every utterance. Independent checks use fixtures with known outputs. A queue decision establishes routing only.
 

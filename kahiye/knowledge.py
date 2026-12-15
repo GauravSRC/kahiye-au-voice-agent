@@ -3,13 +3,13 @@
 import re
 from functools import lru_cache
 
-from openai import OpenAIError
 from rank_bm25 import BM25Okapi
 from sqlalchemy import select
 
 from .bank import clarify
 from .db import Chunk, sessions, settings
-from .language import embed, has
+from .gemini import ProviderError, embed, specification
+from .language import has
 from .policy import answer, say
 
 
@@ -38,7 +38,7 @@ def tokens(text):
 
 
 @lru_cache(maxsize=3)
-def index(documents):
+def index(documents, version):
     with sessions()() as db:
         rows = db.scalars(
             select(Chunk).where(Chunk.document.in_(documents)).order_by(Chunk.id)
@@ -47,18 +47,24 @@ def index(documents):
 
 
 def ranked(c, query, metrics):
-    rows, bm = index(tuple(c.context["documents"]))
+    cfg = settings()
+    spec = specification(cfg)
+    rows, bm = index(tuple(c.context["documents"]), str(spec))
     scores = bm.get_scores(tokens(query))
     if settings().app_mode == "live":
         try:
             import numpy as np
 
+            if c.context.get("index") != spec:
+                raise ProviderError("stale_index")
             vector = embed([query], metrics)[0]
             scores = scores / (max(scores) or 1) + np.array(
-                [np.dot(row.embedding, vector) if row.embedding else 0 for row in rows]
+                [np.dot(row.embedding, vector) for row in rows]
             )
-        except (OpenAIError, ValueError, TypeError):
-            metrics["embedding_error"] = True
+        except (ProviderError, ValueError, TypeError) as exc:
+            metrics["embedding_error"] = (
+                str(exc) if isinstance(exc, ProviderError) else "invalid_index"
+            )
     return [
         rows[i]
         for i in scores.argsort()[::-1]

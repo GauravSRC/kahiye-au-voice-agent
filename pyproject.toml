@@ -8,7 +8,7 @@ dependencies = [
 [project.optional-dependencies]
 api = [
  "fastapi>=0.120", "uvicorn[standard]>=0.35", "sqlalchemy>=2.0,<2.1",
- "psycopg[binary]>=3.2", "alembic>=1.16", "openai>=2.30", "langgraph>=1,<2",
+ "psycopg[binary]>=3.2", "alembic>=1.16", "google-genai>=1.64,<3", "langgraph>=1,<2",
  "rank-bm25>=0.2", "python-docx>=1.2", "openpyxl>=3.1", "pdfplumber>=0.11", "mutagen>=1.47",
 ]
 voice = ["livekit-agents[sarvam]>=1.5,<2"]

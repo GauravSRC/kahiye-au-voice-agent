@@ -50,13 +50,17 @@ class Settings(Shared):
     admin_bootstrap_secret: SecretStr = Field(min_length=24)
     allowed_origins: str = "http://localhost:5173"
     resource_dir: str = "resources"
-    openai_api_key: SecretStr = SecretStr("")
-    openai_model: str = "gpt-6-luna"
-    openai_reasoning_effort: str = "none"
-    embedding_model: str = "text-embedding-3-small"
+    gemini_api_key: SecretStr = SecretStr("")
+    gemini_model: str = Field("gemini-3.5-flash-lite", pattern=r"^gemini-[a-z0-9.\-]+$")
+    embedding_model: str = Field(
+        "gemini-embedding-2", pattern=r"^(models/)?gemini-embedding-2(-[a-z0-9.]+)*$"
+    )
+    embedding_dimension: int = 768
 
     @model_validator(mode="after")
     def validate_settings(self):
+        if self.embedding_dimension not in (768, 1536, 3072):
+            raise ValueError("Use 768, 1536 or 3072 dimensions")
         if not self.database_url.get_secret_value().startswith("postgresql+psycopg://"):
             raise ValueError("Set DATABASE_URL for psycopg 3")
         if any(
@@ -144,6 +148,7 @@ class Receipt(BaseModel):
 
 
 class Reply(BaseModel):
+    degraded: str | None = None
     version: int = 0
     intent: Kind
     route: Literal[

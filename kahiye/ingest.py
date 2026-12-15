@@ -3,6 +3,7 @@
 import argparse
 import json
 import re
+import time
 from hashlib import sha256
 from pathlib import Path
 
@@ -13,6 +14,7 @@ from pydantic import BaseModel
 from sqlalchemy import select, text
 
 from .db import Chunk, Config, Customer, sessions, settings
+from .gemini import ProviderError, embed, specification, unit
 from .workbook import digest, fixture, workbook
 
 
@@ -152,7 +154,7 @@ def sample():
         yield tag, body, dict(sample=tag, heading=body.split(" has")[0])
 
 
-def ingest(official):
+def ingest(official, *, activate=True, batch_size=64, interval=0):
     cfg = settings()
     sources = files(Path(cfg.resource_dir)) if official else {}
     required = {
@@ -169,56 +171,115 @@ def ingest(official):
     customers, products, tx, report = (
         workbook(sources["inboundvoiceagentdummydata"], dataset) if official else fixture(dataset)
     )
+    live = cfg.app_mode == "live"
+    if live and not cfg.gemini_api_key.get_secret_value():
+        raise ValueError("Live indexing requires GEMINI_API_KEY")
+    spec = specification(cfg)
     docs = []
-    if cfg.app_mode == "live" and not cfg.openai_api_key.get_secret_value():
-        raise ValueError("Live indexing requires OPENAI_API_KEY")
+    expected = {}
+    for key in sorted(required - {"inboundvoiceagentdummydata"} if official else {"fixture"}):
+        path = sources.get(key)
+        document = digest(
+            hashes.get(key, dataset), "v1", json.dumps(spec, sort_keys=True) if live else "offline"
+        )
+        docs.append(document)
+        parts = sample() if not path else pdf(path) if path.suffix.lower() == ".pdf" else docx(path)
+        for i, (loc, body, data) in enumerate(parts):
+            item = Chunk(
+                id=digest(document, i),
+                document=document,
+                source=f"{path.name if path else 'Independent fixture'} / {loc}",
+                body=body,
+                facts=data,
+            )
+            expected[item.id] = item
+        if not any(c.document == document for c in expected.values()):
+            raise ValueError("Empty source")
+    # Commit only fully validated batches to new, content-addressed documents.
+    # Old calls still use their own immutable list, even after cutover.
+    query = select(Chunk).where(Chunk.document.in_(docs))
+    with sessions()() as db:
+        done = set(db.scalars(query.with_only_columns(Chunk.id)))
+    missing = [row for key, row in expected.items() if key not in done]
+    usage = {}
+    for start in range(0, len(missing), batch_size):
+        batch = missing[start : start + batch_size]
+        if live:
+            if start and interval:
+                time.sleep(interval)
+            vectors = embed(
+                [c.body or c.source for c in batch],
+                usage,
+                titles=[c.facts.get("heading") or c.source for c in batch],
+            )
+            for chunk, vector in zip(batch, vectors, strict=True):
+                chunk.embedding = vector
+        with sessions().begin() as db:
+            db.execute(text("select pg_advisory_xact_lock(3639)"))
+            present = set(db.scalars(select(Chunk.id).where(Chunk.id.in_([x.id for x in batch]))))
+            db.add_all([x for x in batch if x.id not in present])
+        if live:
+            print("indexed", len(done) + start + len(batch), "of", len(expected), flush=True)
     with sessions().begin() as db:
         db.execute(text("select pg_advisory_xact_lock(3639)"))
+        seen = set()
+        for row in db.scalars(query.execution_options(yield_per=128)):
+            item = expected.get(row.id)
+            if not item or (row.document, row.body, row.facts) != (
+                item.document,
+                item.body,
+                item.facts,
+            ):
+                raise ValueError("Chunk mismatch")
+            if live:
+                normalized = unit(row.embedding, cfg.embedding_dimension)
+                if any(abs(a - b) > 1e-6 for a, b in zip(normalized, row.embedding, strict=True)):
+                    raise ProviderError("unnormalized")
+            seen.add(row.id)
+        if seen != expected.keys():
+            raise ValueError("Incomplete index")
         if not db.scalar(select(Customer).filter_by(dataset=dataset)):
             for group in (customers, products, tx):
                 db.add_all(group)
                 db.flush()
-        for key in sorted(required - {"inboundvoiceagentdummydata"} if official else {"fixture"}):
-            path = sources.get(key)
-            document = digest(
-                hashes.get(key, dataset),
-                "v1",
-                cfg.embedding_model if cfg.app_mode == "live" else "offline",
-            )
-            docs.append(document)
-            if db.scalar(select(Chunk.id).filter_by(document=document).limit(1)):
-                continue
-            parts = (
-                sample() if not path else pdf(path) if path.suffix.lower() == ".pdf" else docx(path)
-            )
-            chunks = [
-                Chunk(
-                    id=digest(document, i),
-                    document=document,
-                    source=f"{path.name if path else 'Independent fixture'} / {loc}",
-                    body=body,
-                    facts=data,
-                )
-                for i, (loc, body, data) in enumerate(parts)
-            ]
-            if cfg.app_mode == "live":
-                from .language import embed
-
-                for i in range(0, len(chunks), 64):
-                    batch = chunks[i : i + 64]
-                    for chunk, vector in zip(
-                        batch, embed([c.body[:3000] or c.source for c in batch]), strict=True
-                    ):
-                        chunk.embedding = vector
-            db.add_all(chunks)
         report.update(
-            dataset=dataset, documents=docs, hashes=hashes, official=official, mode=cfg.app_mode
+            dataset=dataset,
+            documents=docs,
+            hashes=hashes,
+            official=official,
+            mode=cfg.app_mode,
+            index=spec,
+            chunks=len(seen),
         )
-        db.merge(Config(key="active", data=report))
-    print(json.dumps({**report, "issues": len(report["issues"])}, indent=2))
+        db.merge(Config(key="index:" + digest(*docs, dataset), data=report))
+        if activate:
+            db.merge(Config(key="active", data=report))
+    print(
+        json.dumps(
+            {**report, "issues": len(report["issues"]), "activated": activate, "usage": usage},
+            indent=2,
+        )
+    )
+    return report
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--official", action="store_true")
-    ingest(parser.parse_args().official)
+    parser.add_argument("--stage-only", action="store_true")
+    parser.add_argument("--interval", type=float, default=0, help="Seconds between live batches")
+    parser.add_argument(
+        "--batch-size", type=int, default=64, choices=range(1, 101), metavar="1..100"
+    )
+    args = parser.parse_args()
+    try:
+        ingest(
+            args.official,
+            activate=not args.stage_only,
+            batch_size=args.batch_size,
+            interval=args.interval,
+        )
+    except ProviderError as exc:
+        raise SystemExit(
+            f"Gemini indexing stopped ({exc}). Active selection preserved. Run the same command to resume."
+        ) from None

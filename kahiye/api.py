@@ -20,6 +20,7 @@ from .auth import active, challenge, fingerprint, operator, principal, token, ve
 from .contracts import Event, Input, Language, Reply
 from .db import Action, Audit, Call, Config, Overlay, audit, now, sessions, settings, uid
 from .dialogue import dialogue, handoff
+from .gemini import specification
 from .language import mask
 from .policy import discard, guard, pending, present, require_identity, view
 
@@ -227,8 +228,12 @@ def readiness(db):
     registered = bool(
         worker and time.time() - worker.data["at"] < 30 and worker.data["name"] == cfg.agent_name
     )
-    ready = bool(active_data and active_data.data["mode"] == cfg.app_mode)
-    model = bool(cfg.openai_api_key.get_secret_value())
+    ready = bool(
+        active_data
+        and active_data.data["mode"] == cfg.app_mode
+        and (cfg.app_mode == "fixture" or active_data.data.get("index") == specification(cfg))
+    )
+    model = bool(cfg.gemini_api_key.get_secret_value())
     return dict(
         mode=cfg.app_mode,
         database=True,
@@ -237,6 +242,8 @@ def readiness(db):
         profiles=active_data.data["customers"] if ready else 0,
         media=cfg.media_ready,
         model=model,
+        generation=cfg.gemini_model if cfg.app_mode == "live" else None,
+        index=active_data.data.get("index") if ready else None,
         worker=worker.data if registered else None,
         live=bool(cfg.app_mode == "live" and model and registered and cfg.media_ready and ready),
     )
@@ -275,7 +282,7 @@ def create(body: NewCall):
         if body.voice:
             guard(
                 status["live"],
-                "Live voice requires LiveKit, OpenAI and a registered Sarvam worker. Use text mode.",
+                "Live voice requires LiveKit, Gemini and a registered Sarvam worker. Use text mode.",
                 503,
             )
             db.execute(text("select pg_advisory_xact_lock(3545)"))
@@ -291,7 +298,7 @@ def create(body: NewCall):
             voice=body.voice,
             expires=now() + timedelta(minutes=10 if body.voice else 20),
             dataset=data["dataset"],
-            context={"documents": data["documents"]},
+            context={"documents": data["documents"], "index": data.get("index")},
         )
         db.add(c)
         db.flush()
@@ -456,6 +463,8 @@ def process(db, c, e, worker):
         t = mask(e.transcript)
         guard(bool(t) if e.kind == "turn" else not t, "Invalid final event")
         reply = dialogue(db, c, e, t, metrics)
+        if metrics.get("model_error") or metrics.get("embedding_error"):
+            reply.degraded = "Gemini unavailable. Using limited local rules and approved sources."
         c.last = reply.model_dump(mode="json")
     metrics["backend_ms"] = round((time.perf_counter() - started) * 1000, 2)
     audit(

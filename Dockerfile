@@ -5,7 +5,7 @@ COPY pyproject.toml uv.lock ./
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 PATH="/app/.venv/bin:$PATH"
 
 FROM base AS api
-RUN uv sync --frozen --no-dev --extra api
+RUN --mount=type=cache,target=/root/.cache/uv uv sync --link-mode copy --frozen --no-dev --extra api
 COPY kahiye ./kahiye
 COPY migrations ./migrations
 COPY alembic.ini .

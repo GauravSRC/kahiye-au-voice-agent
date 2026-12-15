@@ -10,7 +10,7 @@ from kahiye.api import app, video_token
 from kahiye.auth import token
 from kahiye.contracts import WorkerSettings
 from kahiye.db import Call, now, sessions, uid
-from kahiye.language import suggest
+from kahiye.gemini import ProviderError, suggest
 from kahiye.worker import Dialogue, EventType, providers
 
 from .test_journeys import Browser
@@ -79,7 +79,7 @@ def test_provider_selection_and_failure():
         assert stt.capabilities.streaming and tts.sample_rate == 24000
     with pytest.raises(RuntimeError):
         providers(WorkerSettings(internal_agent_secret="x" * 36, sarvam_api_key=""))
-    with patch("kahiye.language.client", side_effect=ValueError("invalid JSON")):
+    with patch("kahiye.gemini.client", side_effect=ProviderError("invalid_response")):
         metrics = {}
         assert suggest("anything", metrics).intent == "clarify" and metrics["model_error"]
 
