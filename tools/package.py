@@ -28,6 +28,8 @@ paths = [
     "docs/architecture.md",
     "docs/setup.md",
     "docs/evaluation.md",
+    "docs/images/knowledge.png",
+    "docs/images/proposal.png",
 ]
 extensions = {
     "web/src": {".tsx", ".ts", ".css"},
@@ -49,6 +51,9 @@ def export():
             if Path(item).suffix in ext:
                 allowed.add(item)
     target = Path("artifacts/Kahiye-source.zip")
+    tracked = set(git("ls-tree", "-r", "--name-only", "HEAD").decode().splitlines())
+    if allowed != tracked:
+        raise ValueError("Review the archive allowlist against the committed tree")
     target.parent.mkdir(exist_ok=True)
     with ZipFile(target, "w", ZIP_DEFLATED) as archive:
         for name in sorted(allowed):
@@ -60,7 +65,9 @@ def export():
                 raise ValueError(f"Inspect {name} before export")
             archive.writestr(name, data)
     with ZipFile(target) as archive:
-        assert not archive.testzip() and set(archive.namelist()) == allowed
+        assert not archive.testzip() and sorted(archive.namelist()) == sorted(allowed)
+        for name in allowed:
+            assert archive.read(name) == git("show", "HEAD:" + name), name
         assert {
             "kahiye/gemini.py",
             "kahiye/preflight.py",

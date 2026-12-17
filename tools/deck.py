@@ -1,6 +1,7 @@
 """Build the submission deck from local fixture captures and actual evaluation runs."""
 
 import json
+import subprocess
 from pathlib import Path
 
 from pptx import Presentation
@@ -17,7 +18,16 @@ official = (
     if (root / "official.json").exists()
     else None
 )
+revision = (
+    subprocess.check_output(["git", "rev-parse", "--short=12", "HEAD"], text=True).strip()
+    if Path(".git").exists()
+    else "archive"
+)
 deck = Presentation()
+deck.core_properties.author = ""
+deck.core_properties.last_modified_by = ""
+deck.core_properties.title = "Kahiye · Multilingual AI Banking Voice Agent"
+deck.core_properties.subject = "AUreka 2026 UC3 / " + revision
 deck.slide_width = Inches(13.333)
 deck.slide_height = Inches(7.5)
 navy = "102E43"
@@ -164,9 +174,28 @@ shot(
         ("Private steps", "Verification stays in a dedicated simulated inbox."),
         (
             "Readiness",
-            "Live speech requires configured providers. Screens show the tested text path.",
+            "The same checks apply to a text request and a final speech transcript.",
         ),
     ],
+)
+
+
+page("Implemented features", "One conversation, four banking journeys")
+rows(
+    [
+        (
+            "Product guidance",
+            "Ask about an account or deposit. The answer includes a source when the approved evidence supports it.",
+        ),
+        (
+            "Personal service",
+            "Verify a simulated identity to read balances or EMI details. Review and confirm a separate proposal for card changes.",
+        ),
+        (
+            "Assisted service",
+            "Transfer the request, verification status and relevant outcomes to an authenticated operator.",
+        ),
+    ]
 )
 
 page("System design", "Server policy authorizes every banking action", True)
@@ -195,7 +224,7 @@ label(
     5.29,
     11.3,
     0.4,
-    "API only     /     Policy · Approved keyword search · Gemini interpretation and staged embeddings",
+    "API only     /     Banking policy · Gemini interpretation · Hybrid search",
     17,
     navy,
     True,
@@ -209,38 +238,79 @@ label(
     16,
 )
 
-shot(
-    "Journey 1    /    General information",
-    "Which account has no minimum balance?",
-    "knowledge",
+
+page("Voice pipeline", "From a microphone to a checked reply", True)
+rows(
     [
-        ("Understand the need", "Resolve the question to an approved product feature."),
-        ("Check conditions", "The organizer path checks BSBDA eligibility against CASA+TD KB."),
-        ("Show evidence", "The source panel identifies the record used for the answer."),
+        (
+            "Listen",
+            "A named LiveKit dispatch starts the Python agent. Sarvam Saaras v4 transcribes the caller. Only final speech enters the API.",
+        ),
+        (
+            "Decide",
+            "LangGraph routes the request. Gemini can suggest an intent. Server checks determine which records and actions are available.",
+        ),
+        (
+            "Respond",
+            "Sarvam Bulbul v3 speaks the approved reply. A new utterance stops queued audio and invalidates a pending proposal.",
+        ),
     ],
+    True,
 )
+
 shot(
-    "Journey 2    /    Personal information",
-    "“Mera balance 4512 batao”",
-    "balance",
-    [
-        ("Verify once", "The server checks the customer, call, expiry and attempts."),
-        ("Resolve the account", "Ask for the last four digits when several accounts match."),
-        ("Render the balance", "Read the owned account and format its integer paise value."),
-    ],
-)
-shot(
-    "Journey 3    /    Controlled action",
+    "Secure card controls",
     "Review the exact debit card and channel",
     "proposal",
     [
         ("Prepare", "Bind the proposed ATM change to one card, call and state version."),
-        ("Present", "On a call, review the visible change. Draining speech cannot authorize it."),
+        ("Present", "Review the on-screen change. Finishing playback gives no consent."),
         ("Confirm", "Confirm the current summary on screen. New speech cancels it."),
     ],
 )
+
 shot(
-    "Journey 3    /    Verified result",
+    "Knowledge retrieval",
+    "Which account has no minimum balance?",
+    "knowledge",
+    [
+        ("Understand the need", "Rank 2,484 passages with BM25 and Gemini Embedding 2 vectors."),
+        ("Check conditions", "Check product eligibility against approved source anchors."),
+        ("Show evidence", "The local example shows the source behind the answer."),
+    ],
+)
+
+shot(
+    "English · Hindi · Hinglish",
+    "“Mera balance 4512 batao”",
+    "balance",
+    [
+        (
+            "Switch languages",
+            "A Hinglish request uses the same verification gate as an English one.",
+        ),
+        ("Resolve the account", "Ask for the last four digits when several accounts match."),
+        ("Render the balance", "Read the owned account and format its integer paise value."),
+    ],
+)
+
+shot(
+    "Human handoff",
+    "Pass the unresolved request to an operator",
+    "operator",
+    [
+        ("Queue", "Cards, loans and general support share a protected desk."),
+        ("Accept", "The operator sees masked actions, references and the audit timeline."),
+        (
+            "Listening check",
+            "Both participants reported two-way audio and a silent AI after transfer.",
+        ),
+    ],
+)
+
+
+shot(
+    "Audit and replay protection",
     "A receipt follows the simulated change",
     "receipt",
     [
@@ -252,51 +322,37 @@ shot(
         ("Recover", "Use the original operation reference after a lost response."),
     ],
 )
-shot(
-    "Journey 4    /    Assisted service",
-    "Pass the unresolved request to an operator",
-    "operator",
-    [
-        ("Queue", "Cards, loans and general support share a protected desk."),
-        ("Accept", "The operator sees masked actions, references and the audit timeline."),
-        (
-            "Media recovery",
-            "Two local contexts tested denial and rejoin. Human audio remains unverified.",
-        ),
-    ],
-)
 
-page("Evidence boundaries", "What the supplied records can answer")
-if official:
-    rows(
+if (root / "vercel-caller.png").is_file():
+    shot(
+        "Demonstration",
+        "Try the hosted application",
+        "vercel-caller",
         [
             (
-                "100 customers",
-                "The workbook joins 1,742 transactions to 177 accounts. It contains 67 aggregate FD records and 52 loans.",
+                "Ask",
+                "Wait for Render to wake up. Ask about a zero-balance account and open the sources.",
             ),
             (
-                "79 debit cards",
-                "82 credit cards were imported. The workbook omits the variant for 25 of them. Block status starts unknown.",
+                "Verify and review",
+                "Use the simulated inbox, ask for a balance and review a debit card change before confirming.",
             ),
             (
-                "Dated pricing",
-                "Use the supplied 23 April 2026 snapshot for supported terms. Ask for missing qualifiers. A due date alone cannot prove a debit.",
+                "Transfer",
+                "Request human help. A signed-in operator accepts the call and reviews its timeline.",
             ),
-        ]
+        ],
     )
 else:
-    rows(
+    shot(
+        "Demonstration",
+        "Try the independent fixture",
+        "caller",
         [
-            (
-                "Fixture profiles",
-                "Two synthetic customers exercise overlapping card and account endings.",
-            ),
-            (
-                "Dated pricing",
-                "Organizer pricing requires private ingestion and matching qualifiers.",
-            ),
-            ("Missing detail", "A due date alone cannot prove a successful debit."),
-        ]
+            ("Ask", "Select the zero-balance account question and inspect the source."),
+            ("Verify", "Use the simulated inbox to check a balance."),
+            ("Review", "Confirm a debit card change and inspect the receipt."),
+        ],
     )
 
 page("Evaluation    /    Local development data", "Measured text outcomes", True)
@@ -329,7 +385,12 @@ label(
     5.07,
     11.7,
     0.9,
-    "In-process request and state fetch on local PostgreSQL. Small development set. Voice latency, speech recognition accuracy and human ratings remain unmeasured.",
+    (
+        f"Organizer intents matched in {ratio(official['intent'])} cases. Nine requests needed clarification. "
+        if official
+        else ""
+    )
+    + f"Fixture grounding {ratio(fixture['factual'])}. Disclosures {ratio(fixture['unauthorized'])} tested cases.",
     18,
     white,
 )
@@ -340,95 +401,75 @@ label(
     0.4,
     fixture["date"][:10]
     + "    /    "
-    + "Development run"
-    + "    /    Lexical retrieval, no paid provider calls",
+    + "Local API including state fetch"
+    + "    /    Lexical retrieval",
     13,
     mint,
 )
 
-page("Cold starts and coverage", "What the demo can verify")
-rows(
-    [
-        (
-            "Startup",
-            "The Render command override is cleared. The API binds to the assigned port, then reports database, index and voice readiness separately.",
-        ),
-        (
-            "Search",
-            "Keyword search covers 2,484 chunks. Gemini indexing paused at 1,976. The remaining 508 need more free quota.",
-        ),
-        (
-            "Speech",
-            "LiveKit Cloud hosts the Mumbai worker. Named dispatch starts the job. A short lease detects lost workers. Verify two-way sound separately.",
-        ),
-    ]
-)
-page("Trust and limitations", "What still needs live validation")
-rows(
-    [
-        (
-            "Media",
-            "Sarvam processed generated speech through LiveKit. People still need to check audio in both directions on the hosted system.",
-        ),
-        (
-            "Coverage",
-            "Some utterances still need clarification or human help. The test matrix measures routing separately from factual correctness.",
-        ),
-        (
-            "Potential impact",
-            "A verified session could reduce repeated questions. Measure repeat verification, resolution time and successful transfers in a pilot.",
-        ),
-    ]
-)
-if (root / "vercel-caller.png").is_file():
-    shot(
-        "Deployment    /    Hosted application",
-        "From a public URL to a private record",
-        "vercel-caller",
-        [
-            (
-                "Public routes",
-                "Caller and operator pages loaded without a Vercel account, including on reload.",
-            ),
-            (
-                "Service status",
-                "Render serves the API with a restricted Supabase login. The first request may take a minute.",
-            ),
-            (
-                "Remaining checks",
-                "Check the voice agent and remaining allowance before a live call. Verify handoff with two people.",
-            ),
-        ],
-    )
-    label(0.72, 6.68, 4.15, 0.28, "Open the hosted application", 12, teal, True).runs[
-        0
-    ].hyperlink.address = "https://kahiye-au-voice-agent.vercel.app"
 
-page("Demonstration", "Try the hosted demo")
+page("What distinguishes Kahiye", "The caller keeps control across channels")
 rows(
     [
         (
-            "Reproduce",
-            "Open the caller link. Allow time for Render to wake up. Use only the mock profiles and keep codes out of speech.",
+            "Evidence",
+            "A source identifies where a product answer came from. A transaction reference identifies what actually changed.",
         ),
         (
-            "Try the journeys",
-            "Ask about zero balance. Verify Demo 001, select a savings account, request a temporary debit block and confirm.",
+            "Consent",
+            "A model interpretation cannot authorize a banking action. The server checks the customer, resource and current proposal together.",
         ),
         (
-            "Review",
-            "Request human help. Sign in privately on the operator page and accept the request. Inspect the action and its audit trail.",
+            "Continuity",
+            "An operator can resume from a masked timeline. If the audio connection fails, a fresh acceptance attempt can restore the conversation.",
         ),
     ]
 )
+page("Limits and next steps", "What a production pilot would need")
+rows(
+    [
+        (
+            "Data and identity",
+            "The demo uses 100 simulated customers and dated product material. A pilot needs approved bank APIs, identity checks and operator roles.",
+        ),
+        (
+            "Voice quality",
+            "A Hindi product request arrived with a numeric zero. A focused routing test covers it. Measure recognition across accents and noise.",
+        ),
+        (
+            "Availability",
+            "Free services can sleep or exhaust quota. Before a pilot, test capacity, recovery, latency and successful transfers under load.",
+        ),
+    ]
+)
+page("Conclusion    /    AUreka UC3", "A caller can ask, check and decide")
+rows(
+    [
+        (
+            "Ask naturally",
+            "English, Hindi and Hinglish share the same banking controls. The caller can interrupt or ask for a person.",
+        ),
+        (
+            "Check the evidence",
+            "Inspect a product source, a masked action receipt or the operator timeline. The repository includes a reproducible local demonstration.",
+        ),
+        (
+            "Review the scope",
+            "Independent prototype with simulated banking integrations. See the evaluation notes for test conditions and limitations.",
+        ),
+    ],
+)
+label(0.74, 6.35, 11, 0.27, "Source revision   /   " + revision, 12, teal)
+
 for x, text, url in [
     (0.74, "Caller workspace", "https://kahiye-au-voice-agent.vercel.app"),
     (4.86, "Operator desk", "https://kahiye-au-voice-agent.vercel.app/operator"),
     (9.02, "Repository address", "https://github.com/GauravSRC/kahiye-au-voice-agent"),
 ]:
-    run = label(x, 6.55, 3.8, 0.4, text, 14, mint, True).runs[0]
+    run = label(x, 6.59, 3.8, 0.4, text, 14, teal, True).runs[0]
     run.hyperlink.address = url
 target = root / "Kahiye.pptx"
+assert len(deck.slides) == 16
 deck.save(target)
 assert target.stat().st_size < 50_000_000
 print(len(Presentation(target).slides), "slides", target.stat().st_size, "bytes")

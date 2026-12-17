@@ -175,10 +175,14 @@ def copy(local, remote, live, activate):
         additions = [r for k, r in rows.items() if k not in present]
         if additions:
             remote.execute(cls.__table__.insert(), additions)
-        actual = {r.id: {k: getattr(r, k) for k in columns} for r in remote.scalars(query)}
-        if actual != rows:
-            raise ValueError("Remote snapshot conflict")
+        # Bound each fetch on the session pooler. The vector snapshot can exceed
+        # the statement timeout when returned in a single result over a slow link.
         counts.append(len(rows))
+        for row in remote.scalars(query.execution_options(yield_per=96)):
+            if rows.pop(row.id, None) != {k: getattr(row, k) for k in columns}:
+                raise ValueError("Remote snapshot conflict")
+        if rows:
+            raise ValueError("Incomplete remote snapshot")
     if counts != [
         report["customers"],
         sum(report[k] for k in ("balance", "loan", "fd", "debit", "credit")),

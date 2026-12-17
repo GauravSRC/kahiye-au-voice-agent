@@ -22,6 +22,7 @@ from .contracts import Event, Input, Language, Reply
 from .db import Action, Audit, Call, Config, Overlay, audit, now, sessions, settings, uid
 from .dialogue import dialogue, handoff
 from .gemini import specification
+from .knowledge import index
 from .language import mask
 from .policy import discard, guard, pending, present, require_identity, view
 
@@ -346,7 +347,13 @@ def readiness(db):
 def ready():
     try:
         with sessions()() as db:
-            return readiness(db)
+            active_data = db.get(Config, "active")
+            status = readiness(db)
+        # Load once within the browser's startup budget, before a timed voice turn.
+        # Release the status connection first so concurrent callers cannot exhaust the pool.
+        if active_data and status["index_ready"] and cfg.app_mode == "live":
+            index(tuple(active_data.data["documents"]), str(specification(cfg)))
+        return status
     except SQLAlchemyError:
         return JSONResponse(
             {**readiness(None), "detail": "Database unavailable. Try again shortly."}, 503

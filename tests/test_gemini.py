@@ -6,7 +6,7 @@ import pytest
 from pydantic import SecretStr
 
 from kahiye import gemini
-from kahiye.api import readiness
+from kahiye.api import readiness, ready
 from kahiye.db import Config, sessions, settings, uid
 from kahiye.ingest import ingest
 
@@ -105,6 +105,9 @@ def test_resume_atomic_cutover(monkeypatch, sdk):
             assert db.get(Config, "active").data == old.data
         ingest(False)
         assert [len(i.kwargs["contents"]) for i in sdk.embed_content.call_args_list] == [64, 1, 1]
+        assert ready()["index_ready"]
+        assert ready()["index_ready"]
+        assert sdk.embed_content.call_count == 3
         with sessions()() as db:
             assert readiness(db)["imported"]
             monkeypatch.setattr(cfg, "embedding_dimension", 1536)

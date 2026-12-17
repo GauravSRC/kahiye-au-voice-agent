@@ -2,6 +2,7 @@
 
 import re
 from functools import lru_cache
+from threading import Lock
 
 from rank_bm25 import BM25Okapi
 from sqlalchemy import select
@@ -37,8 +38,17 @@ def tokens(text):
     return [glossary.get(w, w) for w in re.findall(r"[\wऀ-ॿ]+", text.lower())]
 
 
-@lru_cache(maxsize=3)
+_index_lock = Lock()
+
+
 def index(documents, version):
+    # Concurrent cold calls must not each materialize the whole vector table.
+    with _index_lock:
+        return _cached_index(documents, version)
+
+
+@lru_cache(maxsize=3)
+def _cached_index(documents, version):
     with sessions()() as db:
         rows = db.scalars(
             select(Chunk).where(Chunk.document.in_(documents)).order_by(Chunk.id)

@@ -27,6 +27,13 @@ def mask(raw):
     t = re.sub(r"₹\s*\d{1,3}(?:,\d{2,3})+", " amount ", t)
     t = re.sub(r"(?:\d[\s,./-]*){5,}", " [private] ", t)
     t = re.sub(r"\b\d(?:[ -]\d){3}\b", lambda m: re.sub(r"\D", "", m[0]), t)
+    # Realtime transcription can render the product name with a numeric zero.
+    # Leave amounts, account endings and standalone balance reports untouched.
+    t = re.sub(
+        r"(?<![\w.,])0[ -]+(?=(?:balance|बैलेंस)[ -]+(?:savings?[ -]+)?(?:account\b|khata\b|खाता))",
+        "zero ",
+        t,
+    )
     return t.strip()
 
 
