@@ -55,6 +55,11 @@ def ranked(c, query, metrics):
         try:
             import numpy as np
 
+            if (
+                cfg.allow_official_lexical
+                and (c.context.get("index") or {}).get("provider") == "lexical"
+            ):
+                raise ProviderError("lexical_only")
             if c.context.get("index") != spec:
                 raise ProviderError("stale_index")
             vector = embed([query], metrics)[0]

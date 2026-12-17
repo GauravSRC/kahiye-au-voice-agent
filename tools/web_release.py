@@ -45,7 +45,8 @@ def main():
     p.add_argument("--production", action="store_true")
     args = p.parse_args()
     revision = git("rev-parse", "HEAD").decode().strip()
-    with TemporaryDirectory(prefix="kahiye-web-") as folder:
+    # Windows can briefly retain the directory handle after npx exits.
+    with TemporaryDirectory(prefix="kahiye-web-", ignore_cleanup_errors=True) as folder:
         root = Path(folder).resolve()
         stage(root, revision)
         print("Checked", len(FILES), "public files at", revision, flush=True)

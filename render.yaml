@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: kahiye-api
+    name: kahiye-au-voice-agent
     runtime: docker
     dockerfilePath: ./Dockerfile
     plan: free
@@ -36,37 +36,5 @@ services:
         sync: false
       - key: LIVEKIT_URL
         sync: false
-  - type: worker
-    name: kahiye-voice
-    runtime: docker
-    dockerfilePath: ./Dockerfile.worker
-    # Paid compute. Exclude this service until the user approves the displayed price.
-    plan: 0.5c-512mb
-    maxShutdownDelaySeconds: 45
-    autoDeployTrigger: "off"
-    region: singapore
-    envVars:
-      - key: API_BASE_URL
-        sync: false
-      - key: SARVAM_STT_API
-        value: realtime
-      - key: SARVAM_STT_MODEL
-        value: saaras:v4
-      - key: SARVAM_STT_MODE
-        value: transcribe
-      - key: SARVAM_TTS_MODEL
-        value: bulbul:v3
-      - key: SARVAM_TTS_SPEAKER
-        value: shubh
-      - key: SARVAM_API_KEY
-        sync: false
-      - key: AGENT_NAME
-        value: kahiye
-      - key: INTERNAL_AGENT_SECRET
-        sync: false
-      - key: LIVEKIT_API_KEY
-        sync: false
-      - key: LIVEKIT_API_SECRET
-        sync: false
-      - key: LIVEKIT_URL
-        sync: false
+      - key: ALLOW_OFFICIAL_LEXICAL
+        value: "false"

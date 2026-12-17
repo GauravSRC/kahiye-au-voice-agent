@@ -49,6 +49,8 @@ def operator(user):
 def active(db, user, lock=True):
     guard(user["role"] in ("caller", "worker"), "Call token required", 403)
     c = db.get(Call, user["sub"], with_for_update=lock)
+    if c and c.phase == "ended" and c.context.get("agent_failed"):
+        raise HTTPException(410, "Voice agent unavailable. Start a new call or use text.")
     guard(c and c.expires > now() and c.phase != "ended", "Session ended. Start again.", 410)
     return c
 
@@ -68,7 +70,7 @@ def challenge(db, c, alias):
     c.identity = None
     c.verified_until = None
     c.receipt = {}
-    c.context = {"documents": c.context["documents"], "index": c.context.get("index")}
+    c.context = {k: c.context[k] for k in ("documents", "index", "agent") if k in c.context}
     c.last = {}
     code = f"{secrets.randbelow(1000000):06}"
     nonce = uid()

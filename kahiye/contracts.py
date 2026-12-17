@@ -45,6 +45,8 @@ class Shared(BaseSettings):
 class Settings(Shared):
     model_config = SettingsConfigDict(env_file=".env")
     app_mode: Literal["fixture", "live"] = "fixture"
+    livekit_agent_id: str = Field("", pattern=r"^$|^CA_[A-Za-z0-9]+$")
+    allow_official_lexical: bool = False
     database_url: SecretStr
     session_signing_secret: SecretStr = Field(min_length=32)
     admin_bootstrap_secret: SecretStr = Field(min_length=24)
@@ -73,6 +75,7 @@ class Settings(Shared):
 
 class WorkerSettings(Shared):
     model_config = SettingsConfigDict(env_file=".env.worker")
+    hosted_agent: bool = False
     api_base_url: str = "http://127.0.0.1:8000"
     sarvam_api_key: SecretStr = SecretStr("")
     sarvam_stt_model: str = "saaras:v4"

@@ -80,6 +80,9 @@ def grant(conn, password):
     elif not conn.scalar(text("select has_schema_privilege('kahiye_runtime','kahiye','usage')")):
         raise ValueError("Unexpected existing runtime role")
     statements = [
+        # Foreign-key checks lock referenced rows as the table owner. Managed
+        # postgres is not a superuser. Keep the immutable statement triggers.
+        "GRANT UPDATE (id) ON kahiye.customer, kahiye.product TO CURRENT_USER",
         "REVOKE ALL ON SCHEMA kahiye FROM PUBLIC",
         "GRANT USAGE ON SCHEMA kahiye TO kahiye_runtime",
         "GRANT SELECT ON kahiye.customer,kahiye.product,kahiye.entry,kahiye.chunk TO kahiye_runtime",
@@ -197,7 +200,9 @@ def copy(local, remote, live, activate):
     )
 
 
-def deploy(ref, stage):
+def deploy(ref, stage, *, lexical=False):
+    if stage and lexical:
+        raise ValueError("Select either staging or keyword search")
     local = make_url(settings().database_url.get_secret_value())
     if local.host not in ("localhost", "127.0.0.1"):
         raise ValueError("Local source required")
@@ -222,7 +227,9 @@ def deploy(ref, stage):
         command.upgrade(config, "head")
         grant(conn, app.password)
     with sessions()() as source, Session(engine) as target, target.begin():
-        copy(source, target, not stage, not stage or ref == "local-rehearsal")
+        if lexical and (prior := target.get(Config, "active")) and prior.data["mode"] == "live":
+            raise ValueError("Refusing to downgrade an active live index")
+        copy(source, target, not (stage or lexical), not stage or ref == "local-rehearsal")
     runtime = create_engine(app, hide_parameters=True, connect_args={"connect_timeout": 10})
     with Session(runtime) as db:
         if db.scalar(text("SELECT current_user")) != ROLE:
@@ -251,9 +258,14 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--project-ref", required=True)
     parser.add_argument("--stage-lexical", action="store_true")
+    parser.add_argument(
+        "--serve-lexical",
+        action="store_true",
+        help="Explicitly select validated organizer keyword search until indexing completes",
+    )
     args = parser.parse_args()
     try:
-        deploy(args.project_ref, args.stage_lexical)
+        deploy(args.project_ref, args.stage_lexical, lexical=args.serve_lexical)
     except Exception as exc:
         raise SystemExit(
             "Deployment stopped. "

@@ -64,6 +64,8 @@ async def close_room(room):
         ):
             await client.room.delete_room(lk.DeleteRoomRequest(room=room))
         return True
+    except lk.TwirpError as exc:
+        return exc.code == "not_found"
     except Exception:
         return False
 
@@ -112,6 +114,14 @@ def clean():
         ):
             if c.context["deadline"] < time.time():
                 release(c, db, "media timeout")
+        for c in db.scalars(
+            select(Call).where(Call.voice, Call.phase == "bot").with_for_update(skip_locked=True)
+        ):
+            agent = c.context.get("agent")
+            if agent and (agent["until"] <= time.time() or c.context.get("error")):
+                audit(db, c, "agent_failed", stage=agent["stage"])
+                finish(db, c)
+                c.context = {**c.context, "agent_failed": True}
         db.execute(
             delete(Overlay).where(
                 Overlay.workspace.in_(select(Call.workspace).where(Call.expires <= now()))
@@ -119,8 +129,11 @@ def clean():
         )
         return [
             c.room
-            for c in db.scalars(select(Call).filter_by(phase="ended", voice=True))
-            if c.context.get("close")
+            for c in db.scalars(
+                select(Call)
+                .filter_by(phase="ended", voice=True)
+                .where(Call.context["close"].as_boolean().is_(True))
+            )
         ]
 
 
@@ -166,7 +179,7 @@ async def sweep():
                 if await close_room(room):
                     with sessions().begin() as db:
                         c = db.scalar(select(Call).filter_by(room=room))
-                        c.context = {}
+                        c.context = {**c.context, "close": False}
         except SQLAlchemyError:
             pass
         await asyncio.sleep(10)
@@ -275,36 +288,69 @@ def health():
 
 
 def readiness(db):
-    active_data = db.get(Config, "active")
-    worker = db.get(Config, "worker")
+    active_data = db.get(Config, "active") if db else None
+    worker = db.get(Config, "worker") if db else None
     registered = bool(
-        worker and time.time() - worker.data["at"] < 30 and worker.data["name"] == cfg.agent_name
+        worker
+        and 0 <= time.time() - worker.data.get("at", 0) < 30
+        and worker.data.get("name") == cfg.agent_name
     )
-    ready = bool(
-        active_data
-        and active_data.data["mode"] == cfg.app_mode
-        and (cfg.app_mode == "fixture" or active_data.data.get("index") == specification(cfg))
+    data = active_data.data if active_data else {}
+    complete = bool(
+        data.get("customers")
+        and data.get("chunks")
+        and data.get("documents")
+        and data.get("dataset")
     )
+    matched = (
+        complete and data.get("mode") == cfg.app_mode and data.get("index") == specification(cfg)
+    )
+    lexical = bool(
+        complete
+        and cfg.app_mode == "live"
+        and cfg.allow_official_lexical
+        and data.get("mode") == "fixture"
+        and data.get("official") is True
+        and data.get("index") == {"provider": "lexical", "version": 1}
+    )
+    ready = matched or lexical
     model = bool(cfg.gemini_api_key.get_secret_value())
+    eligible = bool(cfg.app_mode == "live" and ready and model and cfg.media_ready)
     return dict(
         mode=cfg.app_mode,
-        database=True,
+        database=db is not None,
+        configuration=True,
+        index_ready=matched,
+        lexical_only=lexical,
+        hosted_configured=bool(cfg.livekit_agent_id),
+        registered=registered,
+        voice_eligible=eligible and bool(registered or cfg.livekit_agent_id),
+        providers={
+            "gemini": "configured" if model else "missing",
+            "livekit": "configured" if cfg.media_ready else "missing",
+            "sarvam": "worker_reported" if registered else "unknown",
+        },
         imported=ready,
-        official=bool(active_data and active_data.data["official"]),
-        profiles=active_data.data["customers"] if ready else 0,
+        official=bool(data.get("official")),
+        profiles=data["customers"] if ready else 0,
         media=cfg.media_ready,
         model=model,
         generation=cfg.gemini_model if cfg.app_mode == "live" else None,
         index=active_data.data.get("index") if ready else None,
         worker=worker.data if registered else None,
-        live=bool(cfg.app_mode == "live" and model and registered and cfg.media_ready and ready),
+        live=eligible and registered,
     )
 
 
 @app.get("/ready")
 def ready():
-    with sessions()() as db:
-        return readiness(db)
+    try:
+        with sessions()() as db:
+            return readiness(db)
+    except SQLAlchemyError:
+        return JSONResponse(
+            {**readiness(None), "detail": "Database unavailable. Try again shortly."}, 503
+        )
 
 
 @app.post("/worker", dependencies=[Depends(internal)])
@@ -316,14 +362,40 @@ def heartbeat(body: Heartbeat):
 
 @app.post("/assign", dependencies=[Depends(internal)])
 def assign(body: Enrollment):
-    with sessions()() as db:
-        c = db.get(Call, str(body.interaction))
+    with sessions().begin() as db:
+        c = db.get(Call, str(body.interaction), with_for_update=True)
         guard(
             c and c.voice and c.room == str(body.room) and c.phase == "bot" and c.expires > now(),
             "Call not assigned",
             403,
         )
+        agent = c.context.get("agent", {})
+        guard(
+            agent.get("stage") == "starting" and agent["until"] > time.time(),
+            "Dispatch expired or already claimed",
+        )
+        c.context = {**c.context, "agent": {"stage": "assigned", "until": time.time() + 35}}
+        audit(db, c, "agent_assigned")
         return {"token": token("worker", c.id, c.expires)}
+
+
+@app.post("/agent")
+def agent_connected(user=Depends(principal)):
+    guard(user["role"] == "worker", "Worker only", 403)
+    with sessions().begin() as db:
+        c = active(db, user)
+        agent = c.context.get("agent", {})
+        guard(
+            c.voice
+            and c.phase == "bot"
+            and agent.get("stage") in ("assigned", "connected")
+            and agent["until"] > time.time()
+            and not c.context.get("error")
+        )
+        if agent["stage"] == "assigned":
+            audit(db, c, "agent_connected")
+        c.context = {**c.context, "agent": {"stage": "connected", "until": time.time() + 35}}
+        return {"ok": True}
 
 
 @app.post("/calls")
@@ -333,8 +405,8 @@ def create(body: NewCall):
         guard(status["imported"], "Import resources for this mode first.", 503)
         if body.voice:
             guard(
-                status["live"],
-                "Live voice requires LiveKit, Gemini and a registered Sarvam worker. Use text mode.",
+                status["voice_eligible"],
+                "Voice unavailable. Use text or retry when the worker is available.",
                 503,
             )
             db.execute(text("select pg_advisory_xact_lock(3545)"))
@@ -352,6 +424,8 @@ def create(body: NewCall):
             dataset=data["dataset"],
             context={"documents": data["documents"], "index": data.get("index")},
         )
+        if body.voice:
+            c.context["agent"] = {"stage": "starting", "until": time.time() + 90}
         db.add(c)
         db.flush()
         audit(db, c, "opened", voice=c.voice, language=c.language)
@@ -407,6 +481,7 @@ def snapshot(db, c):
         or c.last.get("route") == "verify"
         else {},
         error=c.context.get("error"),
+        agent=c.context.get("agent", {}).get("stage"),
         generation=c.generation,
         attempt=c.context.get("attempt"),
     )
@@ -437,6 +512,8 @@ def result(reference: UUID, user=Depends(principal)):
 
 def process(db, c, e, worker):
     guard(str(e.interaction) == c.id, "Wrong interaction", 403)
+    if worker and (lease := c.context.get("agent")):
+        guard(lease["until"] > time.time() and not c.context.get("error"), "Voice agent expired")
     guard(
         (
             worker
@@ -529,7 +606,9 @@ def process(db, c, e, worker):
         t = mask(e.transcript)
         guard(bool(t) if e.kind == "turn" else not t, "Invalid final event")
         reply = dialogue(db, c, e, t, metrics)
-        if metrics.get("model_error") or metrics.get("embedding_error"):
+        if metrics.get("embedding_error") == "lexical_only" and not metrics.get("model_error"):
+            reply.degraded = "Using the approved keyword index while Gemini indexing is incomplete."
+        elif metrics.get("model_error") or metrics.get("embedding_error"):
             reply.degraded = "Gemini unavailable. Using limited local rules and approved sources."
         c.last = reply.model_dump(mode="json")
     metrics["backend_ms"] = round((time.perf_counter() - started) * 1000, 2)

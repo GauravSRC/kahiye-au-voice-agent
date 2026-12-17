@@ -27,6 +27,7 @@ import {
   useMediaReports,
   connect,
   request,
+  SessionEnded,
   message,
   type State,
   type Reply,
@@ -38,6 +39,8 @@ import "./style.css";
 
 type Ready = {
   live: boolean;
+  voice_eligible: boolean;
+  lexical_only: boolean;
   official: boolean;
   profiles: number;
   imported: boolean;
@@ -98,10 +101,10 @@ function Caller() {
   useEffect(() => {
     request<Ready>("/ready")
       .then(setStatus)
-      .catch(() =>
+      .catch((e) =>
         setError(
           base
-            ? "Can't reach Kahiye. Check the API connection and reload."
+            ? message(e) + " Reload to retry."
             : "Preview only. The hosted banking API is not connected yet.",
         ),
       );
@@ -131,7 +134,12 @@ function Caller() {
   useEffect(() => {
     if (!call || busy) return;
     const id = setInterval(
-      () => refresh(call).catch((e) => setError(message(e))),
+      () =>
+        refresh(call).catch(async (e) => {
+          if (session.current !== call) return;
+          if (e instanceof SessionEnded) await end(false);
+          setError(message(e));
+        }),
       voice ? 1100 : 3000,
     );
     return () => clearInterval(id);
@@ -249,7 +257,7 @@ function Caller() {
     );
     return () => clearTimeout(timer);
   }, [pending?.id, busy, voice]);
-  async function end() {
+  async function end(notify = true) {
     session.current = undefined;
     timing.current?.close();
     timing.current = null;
@@ -265,7 +273,7 @@ function Caller() {
     setInvalidated(undefined);
     setError("");
     seen.current = -1;
-    if (call && state) await sendEvent(call, state, "end");
+    if (notify && call && state) await sendEvent(call, state, "end");
   }
   async function issue() {
     const c = await start(false);
@@ -366,12 +374,20 @@ function Caller() {
                     : "Text session"
                   : status?.imported
                     ? "Ready for a question"
-                    : "Service unavailable"}
+                    : !error && base
+                      ? "Connecting to the API… Allow up to 90 seconds."
+                      : "Service unavailable"}
               </span>
               <h2>
                 {voice
                   ? bot
-                    ? "Listening…"
+                    ? state?.error
+                      ? "Call interrupted"
+                      : state?.agent === "connected"
+                        ? muted
+                          ? "Muted"
+                          : "Listening…"
+                        : "Connecting voice…"
                     : "Support request"
                   : call
                     ? "Chat with Kahiye"
@@ -402,11 +418,11 @@ function Caller() {
                   </>
                 ) : (
                   <button
-                    disabled={busy || !status?.live}
+                    disabled={busy || !status?.voice_eligible}
                     className="start"
                     onClick={() =>
                       run(async () => {
-                        if (!status?.live)
+                        if (!status?.voice_eligible)
                           throw new Error(
                             "Voice is offline. Start the configured speech worker and live API, or use text below.",
                           );
@@ -443,7 +459,9 @@ function Caller() {
                   " · " +
                   status.worker?.model
                 : status?.imported
-                  ? "Voice offline · Text available"
+                  ? status.voice_eligible
+                    ? "Voice on demand · Start call to connect"
+                    : "Voice offline · Text available"
                   : "Waiting for service"}
             </span>
             <button onClick={() => setShow(!show)}>
@@ -451,6 +469,11 @@ function Caller() {
               {show ? "Hide" : "Show"} transcript
             </button>
           </div>
+          {status?.lexical_only && (
+            <p className="notice">
+              Using approved keyword search. Gemini indexing is incomplete.
+            </p>
+          )}
           <div className="history" ref={transcript} aria-live="polite">
             {show && (
               <>
@@ -512,8 +535,9 @@ function Caller() {
             </p>
           ) : voice ? (
             <p className="notice">
-              Enter verification codes in the secure panel. Keep them out of
-              speech.
+              {state?.agent !== "connected"
+                ? "Starting the voice agent. Allow up to 90 seconds. You can end the call and use text."
+                : "Enter verification codes in the secure panel. Keep them out of speech."}
             </p>
           ) : (
             <form

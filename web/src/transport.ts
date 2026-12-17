@@ -24,6 +24,7 @@ export type Reply = {
   result?: Receipt;
 };
 export type State = {
+  agent?: "starting" | "assigned" | "connected";
   attempt?: string;
   phase: string;
   language: string;
@@ -36,6 +37,7 @@ export type State = {
   generation: string;
 };
 export type Call = { interaction: string; token: string; media?: Media };
+export class SessionEnded extends Error {}
 export async function request<T>(
   path: string,
   token?: string,
@@ -51,7 +53,13 @@ export async function request<T>(
     body: body ? JSON.stringify(body) : undefined,
     signal: AbortSignal.timeout(path === "/ready" ? 95000 : 18000),
   });
-  if (!r.ok) throw new Error((await r.json()).detail || "Service unavailable");
+  if (!r.ok) {
+    const detail =
+      (await r.json().catch(() => ({}))).detail ||
+      "Service unavailable. Try again shortly.";
+    if (r.status === 410) throw new SessionEnded(detail);
+    throw new Error(detail);
+  }
   return r.json();
 }
 export const message = (err: unknown) =>
@@ -163,7 +171,21 @@ export async function connect(
   room.on(RoomEvent.Reconnected, () => alert(""));
   try {
     await room.connect(media.url, media.token);
-    const mic = await room.localParticipant.setMicrophoneEnabled(true);
+    let timer: number | undefined;
+    const mic = await Promise.race([
+      room.localParticipant.setMicrophoneEnabled(true),
+      new Promise<never>((_, reject) => {
+        timer = window.setTimeout(
+          () =>
+            reject(
+              new Error(
+                "Microphone permission timed out. Allow access and retry.",
+              ),
+            ),
+          25000,
+        );
+      }),
+    ]).finally(() => clearTimeout(timer));
     if (!mic) throw new Error("Microphone did not connect.");
     await resumeSound(room).catch(() =>
       alert("Playback paused. Select Enable sound."),

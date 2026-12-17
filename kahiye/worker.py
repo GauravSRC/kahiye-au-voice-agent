@@ -244,6 +244,8 @@ async def job(ctx: agents.JobContext):
                 rtc.LocalAudioTrack.create_audio_track("Kahiye", source),
                 rtc.TrackPublishOptions(source=rtc.TrackSource.SOURCE_MICROPHONE),
             )
+            (await client.post("/agent")).raise_for_status()
+            renewed = monotonic()
             async with (
                 aclosing(
                     rtc.AudioStream.from_participant(
@@ -271,6 +273,7 @@ async def job(ctx: agents.JobContext):
                                 break
                             status = await client.get("/state")
                             if status.status_code != 200 or status.json()["phase"] in (
+                                "queued",
                                 "connecting",
                                 "connected",
                                 "failed",
@@ -278,6 +281,9 @@ async def job(ctx: agents.JobContext):
                                 "ended",
                             ):
                                 d.stop()
+                            elif monotonic() - renewed >= 8:
+                                (await client.post("/agent")).raise_for_status()
+                                renewed = monotonic()
                 finally:
                     for task in tasks:
                         task.cancel()
@@ -319,21 +325,36 @@ async def heartbeat(cfg, server):
                     response.raise_for_status()
             except httpx.HTTPError:
                 logging.warning("API heartbeat unavailable")
+            if cfg.hosted_agent:
+                # Cloud dispatch can wake a sleeping agent. Avoid keeping the API awake.
+                return
             await asyncio.sleep(10)
 
 
-def main():
-    cfg = WorkerSettings()
-    if not cfg.media_ready or not cfg.sarvam_api_key.get_secret_value():
-        raise SystemExit("Voice unavailable. Set LiveKit and SARVAM_API_KEY in .env.worker.")
-    server = agents.AgentServer(
-        ws_url=cfg.livekit_url,
-        api_key=cfg.livekit_api_key,
-        api_secret=cfg.livekit_api_secret.get_secret_value(),
+def agent_server(cfg):
+    if not cfg.sarvam_api_key.get_secret_value():
+        raise SystemExit("Speech provider credentials missing.")
+    credentials = {}
+    if not cfg.hosted_agent:
+        if not cfg.media_ready:
+            raise SystemExit("Local LiveKit credentials missing.")
+        credentials = dict(
+            ws_url=cfg.livekit_url,
+            api_key=cfg.livekit_api_key,
+            api_secret=cfg.livekit_api_secret.get_secret_value(),
+        )
+    # Cloud supplies the SDK's worker token. Never substitute the API's keys.
+    return agents.AgentServer(
+        **credentials,
         num_idle_processes=0,
         job_executor_type=agents.JobExecutorType.THREAD,
         drain_timeout=20,
     )
+
+
+def main():
+    cfg = WorkerSettings()
+    server = agent_server(cfg)
     server.rtc_session(agent_name=cfg.agent_name)(job)
     tasks = set()
 

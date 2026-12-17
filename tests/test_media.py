@@ -58,6 +58,7 @@ def test_interrupt_prevents_voice_consent():
         worker.send("disable online payments", generation=gen)
         b.send(kind="present")
         assert b.send(kind="confirm", generation=gen)["result"]["state"] == "Disabled"
+        b.send(kind="end")
 
 
 def test_scoped_room_token():

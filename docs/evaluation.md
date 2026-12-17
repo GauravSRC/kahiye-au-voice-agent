@@ -27,17 +27,17 @@ Playwright uses installed Chrome. For recording, install the matching ffmpeg bin
 
 The last command writes private question text in artifacts/official.json. Keep that folder access-controlled and out of Git. The matching Markdown reports contain per-language and group totals. Expected outcomes are engineering labels informed by the supplied prompts and available records. The organizer supplied questions without a scored answer key. The source locator uses one-based DOCX paragraphs. The short scenario ID uses the zero-based paragraph index. H groups four Hinglish examples under one heading. Compare the per-record expectations to distinguish the actual journey. Test cases guided development. No held-out accuracy estimate is available.
 
-## Tests on 15 December 2026
+## Local regression results on 17 December 2026
 
 | Local test | Observed result |
 |---|---|
-| PostgreSQL, policy and provider mocks | 44 tests passed. Includes stale events, duplicate confirmation, identity changes, rollback, receipt recovery, both STT event orders, takeover failure and lease expiry |
+| PostgreSQL, policy and provider mocks | 47 tests passed. Includes hosted assignment, stale worker expiry, managed credentials, database outages, stale events, duplicate confirmation, identity changes, rollback, receipt recovery, both STT event orders, takeover failure and lease expiry |
 | Independent questions | 18/18 outcomes, 18/18 intents, 8/8 critical entities, 6/6 factual checks with sources, 18/18 audit checks |
 | Unverified prompts | 0 failures across 11 attempts checking verify routing, citations, sensitive values, identity, proposals, overlays and receipts |
 | Organizer routing | 90 source records and 176 language variants. 176/176 intent matches and 167/176 intent plus route matches. English 82/86, Hindi 82/86 and Hinglish 3/4 |
 | Organizer audit | 176/176 recorded intent, verification and route. Neither benchmark observed a backend error |
 | Private data rehearsal | A separate local database copied 100 customers, 457 products, 1,742 entries and 2,484 chunks. Its restricted role served cited answers, an owned read, a verified card block, queue, acceptance, timeline and heartbeat |
-| In-process times | Revision 3f14f51. Fixture 18 samples, p50 66.99 ms and p95 82.92 ms. Organizer 184 samples, p50 74.02 ms and p95 129.48 ms. FastAPI test client including state fetch. Nearest rank. Excludes setup and confirmation |
+| In-process times | Release working tree based on f73f204. Fixture 18 samples, p50 265.65 ms and p95 415.91 ms. Organizer 184 samples, p50 208.20 ms and p95 543.86 ms. FastAPI test client including state fetch. Nearest rank. Excludes setup and confirmation |
 
 A routing match establishes an intent and route label. Factual checks use known fixture outputs. Queue entry proves routing. The original 11 differences were reviewed with expectations unchanged.
 
@@ -48,7 +48,7 @@ A routing match establishes an intent and route label. Factual checks use known 
 | 59 in both languages and 115 Hinglish | Card type unspecified. A block would be unsafe |
 | 100 in both languages | The corrected ending 4512 belongs to the independent fixture. The organizer profile lacks it |
 
-## Four scripts
+## Four local fixture scripts
 
 Use the independent fixture from README for these digits. Choose a fresh session for each run or continue from the previous one.
 
@@ -63,9 +63,13 @@ Run each script in all three languages over localhost and again from the intende
 
 Run `.\.venv\Scripts\python -m tools.usage` on the API host with development dependencies. For a usage estimate add `--rates private/rates.json`. Supply ISO date, currency and decimal price **per single unit** for input_tokens, output_tokens, embedding_tokens, stt_s, characters and audio_s. Set unused billing dimensions to zero. The tool multiplies each observed count by its unit rate and sums in one currency. Check actual invoices for rounding, failed calls, partial audio, embedding ingestion, hosting, media, telephony and tax. The rate card is intentionally external.
 
-### Hosted frontend smoke
+### Hosted checks
 
-On 15 December the public caller and /operator routes loaded and reloaded in a signed-out Chrome session at revision 3f14f51. Both showed the unavailable API state. No localhost requests were observed. The deployment supplied nine committed web files. This verifies frontend delivery only. All four hosted banking journeys remain blocked. After connecting the services, repeat the scripts from production, including a two-person microphone test with an audible reply in each direction and an API restart with the same interaction token.
+On 17 December the existing Render Free web service recovered after clearing its Docker Command. Docker reproduced an OCI executable lookup failure with the old period override. A separate check verified the real container start on the image default command. Render reported Live and served /health. The restricted Supabase runtime accessed the private schema through the Session Pooler. Source comparison verified all 2,484 keyword chunks and all 2,299 mock customer, product and transaction rows.
+
+On this run, Gemini accepted 1,000 more embeddings including a final 40-item batch. The staged set contains 1,976 normalized, compatible vectors. The 508 remaining chunks require more free quota. The API explicitly permits the separately validated keyword set. A Docker rehearsal with the restricted hosted login exercised all three languages, confirmed one action per session, rejected a wrong code and recovered the original receipt on replay. The container reported 155.9 MiB after startup and 163.3 MiB after these sessions under a 512 MiB cap.
+
+Use the public caller and operator links in the README. Start with knowledge, then verify Demo 001 and select an owned account ending. The independent fixture ending below does not apply to organizer profiles. Request a temporary debit block and check a single audited receipt. Queue human help, sign in on another browser and accept. Record text acceptance separately from room attachment and audible two-way speech. Keep timestamped hosted results and limitations in the private submission report.
 
 ### Local media and provider checks
 

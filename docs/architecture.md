@@ -6,17 +6,17 @@ The starting branch was main with no commits or tracked files. Its configured re
 
 ```mermaid
 flowchart LR
- B[Caller browser] <-->|WebRTC| L[LiveKit Cloud]
- O[Operator browser] <-->|WebRTC| L
+ B[Vercel caller] <-->|WebRTC| L[LiveKit Cloud]
+ O[Vercel operator] <-->|WebRTC| L
  L <--> W[LiveKit Agents worker]
  W <-->|Audio| S[Sarvam]
- W -->|Assigned bearer| A[FastAPI]
+ W -->|Assigned bearer| A[Render FastAPI]
  B -->|Call bearer| A
  O -->|Operator bearer| A
  A --> G[Interpret and authorize]
  G --> M[Gemini adapter]
  G --> P[Bank policy and reviewed answers]
- P --> D[(Private PostgreSQL)]
+ P --> D[(Supabase private schema)]
 ```
 
 A call creates its own random workspace, room and signed bearer. The browser stores tokens in memory and sends Authorization headers. Exact origin CORS and absence of ambient cookies avoid third-party cookie and form CSRF dependencies. Caller grants permit microphone publication and subscription in a single room. The worker registers outbound and exchanges its internal credential and matching dispatched room/call pair for a short-lived worker token. Its image contains only contracts and voice code. Verification and takeover routes check role. Only the accepting operator session can fetch its timeline. Anyone with the manually configured operator secret can sign in, so access is for a controlled demonstration.
@@ -49,3 +49,11 @@ The organizer run found 100 customers, 177 accounts, 1,742 transactions, 67 aggr
 | Case study §8 | tests/scenarios.py and benchmark.py, presentation and source packaging | Local reports, sample audit, slides and walkthrough | External submission pending |
 
 Each supplied scenario maps individually to a paragraph, expected intent and decision, observed result and status in the private generated official.json. No organizer transcript is bundled with the public project.
+
+## Service health and call ownership
+
+The API validates required settings at import. /health proves HTTP liveness. /ready separates database connectivity, data selection, matching index, model configuration, registration within 30 seconds and on-demand dispatch eligibility. Provider settings alone cannot establish usable quota. A database outage returns 503 with explicit unavailable fields. Missing worker or incomplete embeddings leave HTTP running.
+
+The API issues a 60-second room-scoped caller JWT with a single named dispatch. The first join creates the room. The API serializes voice capacity and accepts one authenticated assignment for that interaction and room. A sleeping hosted worker needs an explicitly configured deployment ID. The ID identifies operator-verified deployment configuration. It does not assert a running process. The worker reports registration once on hosted startup and renews a per-call lease after publishing audio. Self-hosted workers continue periodic registration.
+
+An unclaimed call expires after 90 seconds. A missing lease expires after 35 seconds plus a cleanup sweep of up to 10 seconds. Cleanup discards proposals, closes abandoned rooms and retains the audit trail. Callers can start a fresh session. The worker stops on handoff. Operator acceptance has a separate attempt ID and requires fresh media reports from both browsers. Check speech and listening in each direction with two people before marking audio verified.

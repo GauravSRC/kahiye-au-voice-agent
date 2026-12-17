@@ -91,7 +91,7 @@ def shot(section, title, name, items):
         6.72,
         7.5,
         0.25,
-        "CHROME  /  VERCEL FRONTEND PREVIEW"
+        "CHROME  /  VERCEL PRODUCTION"
         if name.startswith("vercel-")
         else "CHROME  /  LOCAL TEXT SESSION  /  INDEPENDENT FIXTURE",
         10,
@@ -195,7 +195,7 @@ label(
     5.29,
     11.3,
     0.4,
-    "API only     /     PostgreSQL · Approved sources · Gemini interpretation and embeddings",
+    "API only     /     Policy · Approved keyword search · Gemini interpretation and staged embeddings",
     17,
     navy,
     True,
@@ -205,7 +205,7 @@ label(
     5.85,
     11.3,
     0.45,
-    "Target hosts are Vercel for React, Render for API and worker, and Supabase for PostgreSQL.",
+    "Vercel serves React. Render runs FastAPI. Supabase stores mock records in a private schema.",
     16,
 )
 
@@ -261,7 +261,7 @@ shot(
         ("Accept", "The operator sees masked actions, references and the audit timeline."),
         (
             "Media recovery",
-            "Two browser contexts tested denial and rejoin. Human audio remains unverified.",
+            "Two local contexts tested denial and rejoin. Human audio remains unverified.",
         ),
     ],
 )
@@ -340,12 +340,29 @@ label(
     0.4,
     fixture["date"][:10]
     + "    /    "
-    + fixture["revision"][:8]
+    + "Development run"
     + "    /    Lexical retrieval, no paid provider calls",
     13,
     mint,
 )
 
+page("Cold starts and coverage", "What the demo can verify")
+rows(
+    [
+        (
+            "Startup",
+            "The Render command override is cleared. The API binds to the assigned port, then reports database, index and voice readiness separately.",
+        ),
+        (
+            "Search",
+            "Keyword search covers 2,484 chunks. Gemini indexing paused at 1,976. The remaining 508 need more free quota.",
+        ),
+        (
+            "Speech",
+            "LiveKit Cloud hosts the Mumbai worker. Named dispatch starts the job. A short lease detects lost workers. Verify two-way sound separately.",
+        ),
+    ]
+)
 page("Trust and limitations", "What still needs live validation")
 rows(
     [
@@ -365,8 +382,8 @@ rows(
 )
 if (root / "vercel-caller.png").is_file():
     shot(
-        "Deployment    /    Frontend preview",
-        "What visitors can open today",
+        "Deployment    /    Hosted application",
+        "From a public URL to a private record",
         "vercel-caller",
         [
             (
@@ -375,38 +392,38 @@ if (root / "vercel-caller.png").is_file():
             ),
             (
                 "Service status",
-                "The preview disables banking controls until the Render API is available.",
+                "Render serves the API with a restricted Supabase login. The first request may take a minute.",
             ),
             (
                 "Remaining checks",
-                "Connect Supabase and the worker. Repeat all four journeys with two people.",
+                "Check the voice agent and remaining allowance before a live call. Verify handoff with two people.",
             ),
         ],
     )
-    label(0.72, 6.68, 4.15, 0.28, "Open the frontend preview", 12, teal, True).runs[
+    label(0.72, 6.68, 4.15, 0.28, "Open the hosted application", 12, teal, True).runs[
         0
     ].hyperlink.address = "https://kahiye-au-voice-agent.vercel.app"
 
-page("Demonstration", "Run Kahiye locally")
+page("Demonstration", "Try the hosted demo")
 rows(
     [
         (
             "Reproduce",
-            "Follow README.md for dependency locks, Docker PostgreSQL, migration, fixture import and the two development servers.",
+            "Open the caller link. Allow time for Render to wake up. Use only the mock profiles and keep codes out of speech.",
         ),
         (
             "Try the journeys",
-            "Ask about zero balance, verify Demo 001, ask for balance 4512, disable ATM and confirm. Request human help.",
+            "Ask about zero balance. Verify Demo 001, select a savings account, request a temporary debit block and confirm.",
         ),
         (
             "Review",
-            "Open the operator desk in another browser. Check the receipt and timeline. The hosted API, worker and human checks remain pending.",
+            "Request human help. Sign in privately on the operator page and accept the request. Inspect the action and its audit trail.",
         ),
     ]
 )
 for x, text, url in [
-    (0.74, "Caller workspace", "http://localhost:5173"),
-    (4.86, "Operator desk", "http://localhost:5173/operator"),
+    (0.74, "Caller workspace", "https://kahiye-au-voice-agent.vercel.app"),
+    (4.86, "Operator desk", "https://kahiye-au-voice-agent.vercel.app/operator"),
     (9.02, "Repository address", "https://github.com/GauravSRC/kahiye-au-voice-agent"),
 ]:
     run = label(x, 6.55, 3.8, 0.4, text, 14, mint, True).runs[0]

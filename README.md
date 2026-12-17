@@ -2,7 +2,7 @@
 
 An AUreka UC3 prototype for English, Hindi and Hinglish banking conversations. The model proposes an interpretation. The API authorizes every protected read, proposal and mutation. All customer records, verification and service changes are simulated.
 
-[Public source](https://github.com/GauravSRC/kahiye-au-voice-agent) ? [Deployment and provider checks](docs/setup.md)
+[Public source](https://github.com/GauravSRC/kahiye-au-voice-agent) · [Deployment and provider checks](docs/setup.md)
 
 ## Local text demo
 
@@ -28,11 +28,13 @@ npm.cmd run dev
 
 Open [Kahiye](http://localhost:5173). Try “Zero balance account”, get the simulated code for Demo 001, verify in the panel and ask “Mera balance 4512 batao”. Select **End session** before starting voice. The independent fixture works without paid API access after installation.
 
-## Implementation status
+## Hosted demo
 
-The [Vercel caller](https://kahiye-au-voice-agent.vercel.app/) and [operator](https://kahiye-au-voice-agent.vercel.app/operator) addresses are for the frontend preview. Both pages passed anonymous load and reload checks. The hosted API, database and worker remain blocked. Use the local demo for working banking flows. The operator password stays private.
+Open the [customer application](https://kahiye-au-voice-agent.vercel.app/) or [operator console](https://kahiye-au-voice-agent.vercel.app/operator). The free [Render API](https://kahiye-au-voice-agent.onrender.com/ready) can take a minute to wake up. The operator console needs its separate private key. Use only mock data. Do not enter or speak personal banking information.
 
-Implemented the shared turn API, server-owned verification, seven read categories, debit channels, temporary and permanent blocking, contextual queue, operator console, source ingestion, and a separate LiveKit worker. Local PostgreSQL, Chrome text journeys and adapter fixtures have been exercised. Live mode uses Gemini for uncertain intents and knowledge retrieval. A hosted release requires separate API, worker and database checks. The official test set exposes gaps in routing and data coverage. See the evaluation guide for measured outcomes.
+Ask “Zero balance account chahiye” and open Sources. Verify Demo 001 in the panel, then request a savings balance. If several accounts match, use an ending from the displayed choices. Request a temporary debit card block, review the summary and confirm once. The change applies only to this session. Ask for human help and accept the queued request in the protected console. Text mode demonstrates context transfer. Two-way voice requires the separate speech worker and two microphone-enabled browsers.
+
+The hosted API uses a restricted Supabase role. The four organizer documents have a complete keyword index. During a Gemini embedding quota pause, the application explicitly identifies keyword search and reports `index_ready=false`. A completed Gemini index takes precedence. Check `voice_eligible` before attempting a call. A configured on-demand agent can take up to 90 seconds to join. Registration, joining and audible speech are separate checks.
 
 - [Architecture and requirements matrix](docs/architecture.md)
 - [Accounts, private data and deployment](docs/setup.md)
